@@ -2,9 +2,13 @@
 
 <img src="./assets/readme-banner.png" alt="Red Scarf: Superhuman" width="760" />
 
-[![Build & Deploy](https://img.shields.io/badge/GitHub%20Pages-Ready-d91e26?style=flat-square)](./.github/workflows/deploy.yml)
-[![Zero Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-1f2430?style=flat-square)](./package.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-366832?style=flat-square)](./LICENSE)
+[![Play Live](https://img.shields.io/badge/▶_Play_Live-GitHub_Pages-d91e26?style=for-the-badge&logo=githubpages&logoColor=white)](https://houssemdub.github.io/red-scarf-superhuman/)
+[![Deploy Status](https://img.shields.io/github/actions/workflow/status/houssemdub/red-scarf-superhuman/deploy.yml?branch=main&style=for-the-badge&label=Deploy)](https://github.com/houssemdub/red-scarf-superhuman/actions)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](./tsconfig.json)
+[![WebGL2](https://img.shields.io/badge/WebGL2-60_FPS-990000?style=for-the-badge&logo=webgl&logoColor=white)](./src/render/webglRenderer.ts)
+[![Tests](https://img.shields.io/badge/Tests-55_Passing-366832?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-1f2430?style=for-the-badge)](./package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-b83218?style=for-the-badge)](./LICENSE)
 
 *A quiet, living cellular world. An ordinary man. An extraordinary gift—and the freedom to master it.*
 
