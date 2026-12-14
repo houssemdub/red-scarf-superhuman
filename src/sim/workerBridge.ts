@@ -131,7 +131,7 @@ export class SimWorkerBridge implements WorldGridView {
 
   init(
     seed: number,
-    chunkRadius: 1 | 2,
+    chunkRadius: 1 | 2 | 3 | 4,
     structuralCollapse: boolean,
     centerX: number,
     centerY: number
@@ -161,7 +161,7 @@ export class SimWorkerBridge implements WorldGridView {
     return true;
   }
 
-  setSettings(chunkRadius: 1 | 2, structuralCollapse: boolean): void {
+  setSettings(chunkRadius: 1 | 2 | 3 | 4, structuralCollapse: boolean): void {
     this.send({ type: 'set_settings', chunkRadius, structuralCollapse });
   }
 
@@ -199,7 +199,32 @@ export class SimWorkerBridge implements WorldGridView {
   }
 
   isSolid(wx: number, wy: number): boolean {
-    return isSolidMat(this.getMat(wx, wy));
+    const mat = this.getMat(wx, wy);
+    // Foliage, clouds, and falling weather never block the hero's path
+    switch (mat) {
+      case Mat.LEAVES:
+      case Mat.VINE:
+      case Mat.WILDFLOWER:
+      case Mat.KELP:
+      case Mat.CLOUD:
+      case Mat.FIRE:
+      case Mat.SPARK:
+      case Mat.SEED:
+        return false;
+      case Mat.SNOW:
+      case Mat.ASH:
+      case Mat.SPACE_DUST: {
+        // Only settled (flow !== 3) powder is solid footing; airborne flakes/dust are passable
+        const snap = this.snapshot;
+        if (!snap) return false;
+        const lx = Math.floor(wx) - this._originX;
+        const ly = Math.floor(wy) - this._originY;
+        const flow = snap[((ly * this._width + lx) << 2) + 2] & 7 & 3;
+        return flow !== 3;
+      }
+      default:
+        return isSolidMat(mat);
+    }
   }
 
   isLiquid(wx: number, wy: number): boolean {

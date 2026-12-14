@@ -118,7 +118,7 @@ export interface GameSettings {
   };
   simulation: {
     tickRate: 30 | 60;
-    chunkRadius: 1 | 2; // 1 => 3x3, 2 => 5x5
+    chunkRadius: 1 | 2 | 3 | 4; // 1 => 3x3, 2 => 5x5
     wildlifeDensity: number; // 0..1.5
     structuralCollapse: boolean;
     sandboxUnlockForms: boolean;
@@ -226,7 +226,7 @@ export function createDefaultSettings(): GameSettings {
     },
     simulation: {
       tickRate: 60,
-      chunkRadius: 2,
+      chunkRadius: 3,
       wildlifeDensity: 1.0,
       structuralCollapse: true,
       sandboxUnlockForms: true,
@@ -242,10 +242,10 @@ export function createDefaultSettings(): GameSettings {
 
 // Worker command messages (Main -> SimWorker)
 export type WorkerCommand =
-  | { type: 'init'; seed: number; chunkRadius: 1 | 2; structuralCollapse: boolean; centerX: number; centerY: number }
+  | { type: 'init'; seed: number; chunkRadius: 1 | 2 | 3 | 4; structuralCollapse: boolean; centerX: number; centerY: number }
   | { type: 'step'; centerX: number; centerY: number; timeOfDay: number; weather: WeatherType }
   | { type: 'return_buffer'; buffer: ArrayBuffer }
-  | { type: 'set_settings'; chunkRadius: 1 | 2; structuralCollapse: boolean }
+  | { type: 'set_settings'; chunkRadius: 1 | 2 | 3 | 4; structuralCollapse: boolean }
   | { type: 'reset_world'; seed: number; centerX: number; centerY: number }
   | { type: 'preload'; centerX: number; centerY: number }
   | { type: 'brush'; x: number; y: number; radius: number; mat: Mat; shape: 'circle' | 'square'; density: number }
@@ -304,7 +304,7 @@ export interface WorkerLoadProgressMessage {
   type: 'load_progress';
   centerCx: number;
   centerCy: number;
-  radius: 1 | 2 | 3;
+  radius: 1 | 2 | 3 | 4;
   loaded: number;
   total: number;
   tile: ChunkTileStatus;

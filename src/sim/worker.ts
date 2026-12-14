@@ -26,7 +26,7 @@ let preloadQueue: Array<{ cx: number; cy: number }> = [];
 let preloadIndex = 0;
 let preloadCenterCx = 0;
 let preloadCenterCy = 0;
-let preloadRadius: 1 | 2 | 3 = 3;
+let preloadRadius: 1 | 2 | 3 | 4 = 3;
 let lastPreloadX = 0;
 let lastPreloadY = 0;
 let lastTimeOfDay = 0.5;
@@ -123,7 +123,7 @@ function processPreloadTurn(sessionId: number): void {
   }, 0);
 }
 
-function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 | 3): void {
+function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 | 3 | 4): void {
   if (preloadTimer !== null) {
     clearTimeout(preloadTimer);
     preloadTimer = null;
@@ -134,7 +134,7 @@ function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 |
   lastPreloadY = centerY;
 
   const win = chunks.beginCenterWindow(centerX, centerY);
-  const targetRadius: 1 | 2 | 3 = radiusOverride ?? chunks.getRadius();
+  const targetRadius: 1 | 2 | 3 | 4 = radiusOverride ?? chunks.getRadius();
   preloadQueue = getSpiralChunkOrder(win.centerCx, win.centerCy, targetRadius);
   preloadIndex = 0;
   preloadCenterCx = win.centerCx;
@@ -191,7 +191,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       chunks = new ChunkManager(cmd.seed, cmd.chunkRadius);
       physics = new PhysicsEngine(chunks, cmd.structuralCollapse);
       recycledBuffers.length = 0;
-      startPreload(cmd.centerX, cmd.centerY, 3);
+      startPreload(cmd.centerX, cmd.centerY, 4);
       break;
     }
 
@@ -210,7 +210,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       }
       physics.structuralCollapse = cmd.structuralCollapse;
       if (radiusChanged && preloadActive) {
-        startPreload(lastPreloadX, lastPreloadY, preloadRadius === 3 ? 3 : cmd.chunkRadius);
+        startPreload(lastPreloadX, lastPreloadY, preloadRadius === 4 ? 4 : cmd.chunkRadius);
       }
       break;
     }
@@ -218,7 +218,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
     case 'reset_world': {
       chunks.setSeed(cmd.seed);
       physics.resetState();
-      startPreload(cmd.centerX, cmd.centerY, 3);
+      startPreload(cmd.centerX, cmd.centerY, 4);
       break;
     }
 

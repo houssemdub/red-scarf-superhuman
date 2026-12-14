@@ -61,7 +61,11 @@ function loadSettings(): GameSettings {
         },
       },
       graphics: { ...defaults.graphics, ...(parsed.graphics ?? {}) },
-      simulation: { ...defaults.simulation, ...(parsed.simulation ?? {}) },
+      simulation: {
+        ...defaults.simulation,
+        ...(parsed.simulation ?? {}),
+        chunkRadius: Math.max(3, parsed.simulation?.chunkRadius ?? 3) as 3 | 4,
+      },
       audio: { ...defaults.audio, ...(parsed.audio ?? {}) },
     };
   } catch {

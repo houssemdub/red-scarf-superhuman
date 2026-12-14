@@ -285,8 +285,9 @@ export class PhysicsEngine {
     this.stepProjectiles();
     this.stepSolarFlares();
 
-    // Real cellular weather precipitation (rain, snow, storm lightning)
-    this.stepWeather(weather, originX, originY, width, height, parity);
+    // Real cellular weather precipitation (rain, snow, storm lightning) only inside simulated core
+    const sb = this.chunks.getSimBounds();
+    this.stepWeather(weather, originX + sb.x0, originY + sb.y0, sb.x1 - sb.x0, sb.y1 - sb.y0, parity);
 
     const doCollapse = this.structuralCollapse && (this.tick & 3) === 0;
     const stamp = this.currentStamp;
@@ -294,12 +295,12 @@ export class PhysicsEngine {
 
     // Bottom-to-top scan so falling matter settles cleanly without single-tick gaps.
     // Alternating horizontal direction eliminates lateral directional bias.
-    for (let ly = height - 1; ly >= 0; ly--) {
+    for (let ly = sb.y1 - 1; ly >= sb.y0; ly--) {
       const wy = originY + ly;
       const rowBase = ly * width;
       const leftToRight = ((this.tick + ly) & 1) === 0;
-      const startX = leftToRight ? 0 : width - 1;
-      const endX = leftToRight ? width : -1;
+      const startX = leftToRight ? sb.x0 : sb.x1 - 1;
+      const endX = leftToRight ? sb.x1 : sb.x0 - 1;
       const stepX = leftToRight ? 1 : -1;
 
       for (let lx = startX; lx !== endX; lx += stepX) {

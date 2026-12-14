@@ -409,11 +409,12 @@ export class SettingsModal {
     );
 
     // Active Chunk Grid 3x3 / 5x5
-    const chunkControl = this.createSegmentedControl<1 | 2>(
-      'Active Chunk Simulation Grid',
+    const chunkControl = this.createSegmentedControl<1 | 2 | 3 | 4>(
+      'Loaded World Window (physics runs on central 5×5)',
       [
-        { value: 1, label: '3×3 (384px)' },
-        { value: 2, label: '5×5 (640px)' },
+        { value: 2, label: '5×5' },
+        { value: 3, label: '7×7' },
+        { value: 4, label: '9×9' },
       ],
       () => this.settings.simulation.chunkRadius,
       (val) => {

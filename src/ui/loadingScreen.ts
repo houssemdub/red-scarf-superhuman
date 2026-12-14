@@ -73,7 +73,7 @@ export class LoadingScreen {
 
   private readonly tiles = new Map<string, LoadedTileState>();
   private dpr = 1;
-  private radius: 1 | 2 | 3 = 3;
+  private radius: 1 | 2 | 3 | 4 = 3;
   private centerCx = Number.NaN;
   private centerCy = Number.NaN;
   private loadedCount = 0;

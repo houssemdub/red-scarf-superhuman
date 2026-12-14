@@ -148,7 +148,7 @@ function makeKey(cx: number, cy: number): string {
 
 export class ChunkManager {
   private seed = 1337;
-  private radius: 1 | 2 = 2;
+  private radius: 1 | 2 | 3 | 4 = 3;
   private side = 5;
   private centerCx = Number.NaN;
   private centerCy = Number.NaN;
@@ -167,7 +167,7 @@ export class ChunkManager {
   private colLight = new Uint16Array(5 * CHUNK_SIZE);
   private lightBuf = new Uint8Array(5 * CHUNK_SIZE * 5 * CHUNK_SIZE);
 
-  constructor(seed = 1337, radius: 1 | 2 = 2, generator: ChunkGeneratorFn = generateChunk) {
+  constructor(seed = 1337, radius: 1 | 2 | 3 | 4 = 3, generator: ChunkGeneratorFn = generateChunk) {
     this.seed = seed;
     this.generator = generator;
     this.setRadius(radius);
@@ -177,7 +177,7 @@ export class ChunkManager {
     return this.seed;
   }
 
-  getRadius(): 1 | 2 {
+  getRadius(): 1 | 2 | 3 | 4 {
     return this.radius;
   }
 
@@ -204,7 +204,7 @@ export class ChunkManager {
     this.centerCy = Number.NaN;
   }
 
-  setRadius(radius: 1 | 2): void {
+  setRadius(radius: 1 | 2 | 3 | 4): void {
     this.radius = radius;
     this.side = radius * 2 + 1;
     this.width = this.side * CHUNK_SIZE;
@@ -444,6 +444,14 @@ export class ChunkManager {
       width: this.width,
       height: this.height,
     };
+  }
+
+  /** Local (within full origin window) rectangle that physics simulates: central 5x5 chunks max. */
+  getSimBounds(): { x0: number; y0: number; x1: number; y1: number } {
+    const simR = Math.min(this.radius, 2);
+    const off = (this.radius - simR) * CHUNK_SIZE;
+    const span = (simR * 2 + 1) * CHUNK_SIZE;
+    return { x0: off, y0: off, x1: off + span, y1: off + span };
   }
 
   getActiveChunks(): Chunk[] {
