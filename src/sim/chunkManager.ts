@@ -8,6 +8,7 @@ import {
   TEMP_MASK,
   TEMP_SHIFT,
   encodeTempByte,
+  packCell,
 } from './cell.ts';
 import {
   MAT_EMISSIVE,
@@ -173,6 +174,50 @@ export class ChunkManager {
     this.setRadius(radius);
   }
 
+  private borderChunks = 0;
+  private bedrockChunk: Uint32Array | null = null;
+
+  /** World border half-width in chunks (0 = infinite). Chunks outside become solid bedrock walls. */
+  setBorderChunks(n: number): void {
+    const next = Math.max(0, Math.floor(n));
+    if (next === this.borderChunks) return;
+    this.borderChunks = next;
+    // Evict/regenerate any chunks outside or at the new border so border updates apply cleanly
+    if (next > 0) {
+      for (const [key, chunk] of this.chunks) {
+        if (chunk.cx < -next || chunk.cx >= next) {
+          this.chunks.delete(key);
+        }
+      }
+      for (const key of this.sessionCache.keys()) {
+        const comma = key.indexOf(',');
+        const cx = Number(key.slice(0, comma));
+        if (cx < -next || cx >= next) {
+          this.sessionCache.delete(key);
+          this.sessionColors.delete(key);
+        }
+      }
+      if (!Number.isNaN(this.centerCx) && !Number.isNaN(this.centerCy)) {
+        const minCx = this.centerCx - this.radius;
+        const maxCx = this.centerCx + this.radius;
+        const minCy = this.centerCy - this.radius;
+        const maxCy = this.centerCy + this.radius;
+        this.rebuildGrid(minCx, maxCx, minCy, maxCy);
+      }
+    }
+  }
+
+  private generateOrBorder(cx: number, cy: number): Uint32Array {
+    const n = this.borderChunks;
+    if (n > 0 && (cx < -n || cx >= n)) {
+      if (!this.bedrockChunk) {
+        this.bedrockChunk = new Uint32Array(CHUNK_CELLS).fill(packCell(Mat.BEDROCK, 20, 0));
+      }
+      return this.bedrockChunk.slice();
+    }
+    return this.generator(this.seed, cx, cy);
+  }
+
   getSeed(): number {
     return this.seed;
   }
@@ -298,7 +343,7 @@ export class ChunkManager {
         this.sessionCache.delete(key);
         restored = true;
       } else {
-        cells = this.generator(this.seed, cx, cy);
+        cells = this.generateOrBorder(cx, cy);
         loaded = true;
       }
 
@@ -362,7 +407,7 @@ export class ChunkManager {
       return { loaded: false, color };
     }
 
-    const raw = this.generator(this.seed, cx, cy);
+    const raw = this.generateOrBorder(cx, cy);
     const cells = raw.length === CHUNK_CELLS ? raw : new Uint32Array(CHUNK_CELLS);
     const color = chunkRepresentativeColor(cells, cy);
     this.sessionCache.set(key, encodeChunkRLE(cells));

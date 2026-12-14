@@ -231,6 +231,7 @@ function bootstrap(): void {
   });
 
   loadingScreen.show('PRELOADING WORLD');
+  sim.setBorder(settings.simulation.worldBorder);
   sim.init(
     worldSeed,
     settings.simulation.chunkRadius,
@@ -257,6 +258,7 @@ function bootstrap(): void {
   // Resize tracking
   let viewW = window.innerWidth;
   let viewH = window.innerHeight;
+  let viewDpr = Math.min(window.devicePixelRatio || 1, 2);
 
   // UI Components
   const hud = new HUD(uiRoot, {
@@ -339,10 +341,14 @@ function bootstrap(): void {
     onChange: (nextSettings) => {
       const prevChunkRadius = settings.simulation.chunkRadius;
       const prevCollapse = settings.simulation.structuralCollapse;
+      const prevBorder = settings.simulation.worldBorder;
       settings = nextSettings;
       saveSettings(settings);
       input.applyBindings(settings.controls.preset, settings.controls.bindings, true);
       sound.applySettings(settings.audio);
+      if (nextSettings.simulation.worldBorder !== prevBorder) {
+        sim.setBorder(nextSettings.simulation.worldBorder);
+      }
       if (
         settings.simulation.chunkRadius !== prevChunkRadius ||
         settings.simulation.structuralCollapse !== prevCollapse
@@ -356,9 +362,9 @@ function bootstrap(): void {
   const handleResize = (): void => {
     viewW = Math.max(1, window.innerWidth);
     viewH = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    rendererGL.resize(Math.floor(viewW * dpr), Math.floor(viewH * dpr));
-    rendererOverlay.resize(viewW, viewH, dpr);
+    viewDpr = Math.min(window.devicePixelRatio || 1, 2);
+    rendererGL.resize(Math.floor(viewW * viewDpr), Math.floor(viewH * viewDpr));
+    rendererOverlay.resize(viewW, viewH, viewDpr);
   };
   handleResize();
   window.addEventListener('resize', handleResize);
@@ -685,6 +691,18 @@ function bootstrap(): void {
         },
       });
 
+      // World border: hero cannot cross the bedrock wall
+      if (settings.simulation.worldBorder > 0) {
+        const lim = Math.max(1, Math.round(settings.simulation.worldBorder / 128)) * 128 - 4;
+        if (player.state.x > lim) {
+          player.state.x = lim;
+          if (player.state.vx > 0) player.state.vx = 0;
+        } else if (player.state.x < -lim) {
+          player.state.x = -lim;
+          if (player.state.vx < 0) player.state.vx = 0;
+        }
+      }
+
       for (const c of playerOut.commands) frameCommands.push(c);
       for (const c of powerOut.commands) frameCommands.push(c);
       handleSandboxTools(frameCommands);
@@ -826,14 +844,15 @@ function bootstrap(): void {
     const renderCamY = camY + shakeY;
 
     // Layer 1: WebGL2 terrain, sky, starfield, blackbody glow, bloom
+    // WebGL2 gl_FragCoord is in physical pixels, so u_zoom includes viewDpr to match OverlayRenderer 1:1
     rendererGL.render({
       cameraX: renderCamX,
       cameraY: renderCamY,
-      zoom,
+      zoom: zoom * viewDpr,
       originX: sim.originX,
       originY: sim.originY,
-      gridW: sim.width || 640,
-      gridH: sim.height || 640,
+      gridW: sim.width || 896,
+      gridH: sim.height || 896,
       timeOfDay: sandboxState.timeOfDay,
       timeSec: elapsedSec,
       bloom: settings.graphics.bloom,

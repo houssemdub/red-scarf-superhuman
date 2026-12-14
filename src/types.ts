@@ -121,6 +121,7 @@ export interface GameSettings {
     chunkRadius: 1 | 2 | 3 | 4; // 1 => 3x3, 2 => 5x5
     wildlifeDensity: number; // 0..1.5
     structuralCollapse: boolean;
+    worldBorder: number; // half-width in cells, 0 = infinite
     sandboxUnlockForms: boolean;
   };
   audio: {
@@ -229,6 +230,7 @@ export function createDefaultSettings(): GameSettings {
       chunkRadius: 3,
       wildlifeDensity: 1.0,
       structuralCollapse: true,
+      worldBorder: 6000,
       sandboxUnlockForms: true,
     },
     audio: {
@@ -248,6 +250,7 @@ export type WorkerCommand =
   | { type: 'set_settings'; chunkRadius: 1 | 2 | 3 | 4; structuralCollapse: boolean }
   | { type: 'reset_world'; seed: number; centerX: number; centerY: number }
   | { type: 'preload'; centerX: number; centerY: number }
+  | { type: 'set_border'; halfWidthChunks: number }
   | { type: 'brush'; x: number; y: number; radius: number; mat: Mat; shape: 'circle' | 'square'; density: number }
   | { type: 'line'; x0: number; y0: number; x1: number; y1: number; radius: number; mat: Mat }
   | { type: 'rect'; x0: number; y0: number; x1: number; y1: number; mat: Mat; filled: boolean }

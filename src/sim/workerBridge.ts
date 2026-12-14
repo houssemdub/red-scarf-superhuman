@@ -161,6 +161,13 @@ export class SimWorkerBridge implements WorldGridView {
     return true;
   }
 
+  setBorder(halfWidthCells: number): void {
+    this.send({
+      type: 'set_border',
+      halfWidthChunks: halfWidthCells > 0 ? Math.max(1, Math.round(halfWidthCells / 128)) : 0,
+    });
+  }
+
   setSettings(chunkRadius: 1 | 2 | 3 | 4, structuralCollapse: boolean): void {
     this.send({ type: 'set_settings', chunkRadius, structuralCollapse });
   }

@@ -30,7 +30,7 @@ let preloadRadius: 1 | 2 | 3 | 4 = 3;
 let lastPreloadX = 0;
 let lastPreloadY = 0;
 let lastTimeOfDay = 0.5;
-let frontierRingOffset = 0;
+let worldBorderChunks = 0;
 
 function acquireBuffer(byteLength: number): ArrayBuffer {
   while (recycledBuffers.length > 0) {
@@ -151,47 +151,40 @@ function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 |
 function prewarmFrontierRing(centerX: number, centerY: number): void {
   const centerCx = Math.floor(centerX) >> CHUNK_SHIFT;
   const centerCy = Math.floor(centerY) >> CHUNK_SHIFT;
-  const ringR = chunks.getRadius() + 1;
-  const ringLen = ringR * 8;
+  const base = chunks.getRadius();
+  const t0 = performance.now();
 
-  for (let i = 0; i < ringLen; i++) {
-    const idx = (frontierRingOffset + i) % ringLen;
-    let dx = 0;
-    let dy = 0;
-    const edgeLen = ringR * 2;
-    if (idx < edgeLen) {
-      dx = -ringR + idx;
-      dy = -ringR;
-    } else if (idx < edgeLen * 2) {
-      dx = ringR;
-      dy = -ringR + (idx - edgeLen);
-    } else if (idx < edgeLen * 3) {
-      dx = ringR - (idx - edgeLen * 2);
-      dy = ringR;
-    } else {
-      dx = -ringR;
-      dy = ringR - (idx - edgeLen * 3);
-    }
-
-    const cx = centerCx + dx;
-    const cy = centerCy + dy;
-    if (!chunks.isChunkCachedOrLoaded(cx, cy)) {
-      chunks.prewarmChunk(cx, cy);
-      frontierRingOffset = (idx + 1) % ringLen;
-      return;
+  // Nearest ring first so chunks are always cached before the loaded window reaches them
+  for (let r = base + 1; r <= base + 3; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      const edgeRow = dy === -r || dy === r;
+      const step = edgeRow ? 1 : r * 2;
+      for (let dx = -r; dx <= r; dx += step) {
+        const cx = centerCx + dx;
+        const cy = centerCy + dy;
+        if (chunks.isChunkCachedOrLoaded(cx, cy)) continue;
+        chunks.prewarmChunk(cx, cy);
+        if (performance.now() - t0 > 6) return;
+      }
     }
   }
 }
-
 ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
   const cmd = ev.data;
 
   switch (cmd.type) {
     case 'init': {
       chunks = new ChunkManager(cmd.seed, cmd.chunkRadius);
+      chunks.setBorderChunks(worldBorderChunks);
       physics = new PhysicsEngine(chunks, cmd.structuralCollapse);
       recycledBuffers.length = 0;
       startPreload(cmd.centerX, cmd.centerY, 4);
+      break;
+    }
+
+    case 'set_border': {
+      worldBorderChunks = cmd.halfWidthChunks;
+      chunks.setBorderChunks(worldBorderChunks);
       break;
     }
 
@@ -232,11 +225,10 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       if (preloadActive) {
         break;
       }
-      chunks.updateCenter(cmd.centerX, cmd.centerY, undefined, 4);
+      // Ensure full active window never shows blank missing-chunk holes
+      chunks.updateCenter(cmd.centerX, cmd.centerY, undefined, 25);
       const events = physics.step(cmd.weather);
-      if ((physics.tick & 3) === 0) {
-        prewarmFrontierRing(cmd.centerX, cmd.centerY);
-      }
+      prewarmFrontierRing(cmd.centerX, cmd.centerY);
       emitFrameSnapshot(cmd.timeOfDay, events);
       break;
     }

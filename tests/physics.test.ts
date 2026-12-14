@@ -373,4 +373,24 @@ describe('cellular physics engine', () => {
       expect(getMat(chunks.getCell(0, 0))).toBe(Mat.AIR);
     }
   });
+
+  it('fills full active window without chunk holes on crossing borders and enforces bedrock worldBorder', () => {
+    const chunks = new ChunkManager(42, 3, () => {
+      const cells = new Uint32Array(128 * 128);
+      cells.fill(packCell(Mat.TOPSOIL, 20, 0));
+      return cells;
+    });
+    chunks.setBorderChunks(2);
+    chunks.updateCenter(0, 0, undefined, 49);
+    expect(chunks.getActiveChunks().length).toBe(49);
+
+    // Chunks outside [-2, 1] must be solid bedrock border walls
+    expect(getMat(chunks.getCell(2 * 128 + 10, 10))).toBe(Mat.BEDROCK);
+    expect(getMat(chunks.getCell(-3 * 128 + 10, 10))).toBe(Mat.BEDROCK);
+    expect(getMat(chunks.getCell(10, 10))).toBe(Mat.TOPSOIL);
+
+    // Stepping across chunk boundary keeps all 49 chunks populated (no blank holes)
+    chunks.updateCenter(128 + 10, 0, undefined, 25);
+    expect(chunks.getActiveChunks().length).toBe(49);
+  });
 });

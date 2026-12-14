@@ -423,9 +423,26 @@ export class SettingsModal {
       }
     );
 
+    const borderControl = this.createSegmentedControl<number>(
+      'World Border (half-width, applies to newly generated chunks)',
+      [
+        { value: 1500, label: '1.5k' },
+        { value: 3000, label: '3k' },
+        { value: 6000, label: '6k' },
+        { value: 12000, label: '12k' },
+        { value: 0, label: 'None' },
+      ],
+      () => this.settings.simulation.worldBorder,
+      (val) => {
+        this.settings.simulation.worldBorder = val;
+        this.emitChange();
+      }
+    );
+
     panel.append(
       tickControl,
       chunkControl,
+      borderControl,
       this.createSliderControl(
         'Wildlife Density Cap',
         0,
