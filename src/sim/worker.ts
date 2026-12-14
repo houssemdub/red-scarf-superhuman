@@ -78,45 +78,44 @@ function processPreloadTurn(sessionId: number): void {
 
   const total = preloadQueue.length;
   let processedThisTurn = 0;
-  let generatedThisTurn = 0;
   const turnStart = performance.now();
+  const turnTiles: Array<{ cx: number; cy: number; color: string }> = [];
 
-  while (preloadIndex < total && processedThisTurn < 2) {
-    if (generatedThisTurn >= 1 && performance.now() - turnStart > 8) {
-      break;
-    }
+  while (preloadIndex < total && (processedThisTurn === 0 || performance.now() - turnStart < 16)) {
     const coord = preloadQueue[preloadIndex];
     const res = chunks.prewarmChunk(coord.cx, coord.cy);
     preloadIndex++;
     processedThisTurn++;
-    if (res.loaded) {
-      generatedThisTurn++;
-    }
+    turnTiles.push({ cx: coord.cx, cy: coord.cy, color: res.color });
+  }
 
-    const done = preloadIndex >= total;
-    if (done) {
-      preloadActive = false;
-      preloadTimer = null;
-      // Post the completed RGBA8 snapshot before done:true so main thread
-      // immediately has real terrain cells (e.g. for findSurfaceY) on done.
-      emitFrameSnapshot(lastTimeOfDay, []);
-    }
+  const done = preloadIndex >= total;
+  if (done) {
+    preloadActive = false;
+    preloadTimer = null;
+    // Post the completed RGBA8 snapshot before done:true so main thread
+    // immediately has real terrain cells (e.g. for findSurfaceY) on done.
+    emitFrameSnapshot(lastTimeOfDay, []);
+  } else if (preloadIndex >= 9 && preloadIndex - processedThisTurn < 9) {
+    // Progressive upload: render inner 3x3 terrain behind the loading screen early
+    emitFrameSnapshot(lastTimeOfDay, []);
+  }
 
-    const progress: WorkerLoadProgressMessage = {
-      type: 'load_progress',
-      centerCx: preloadCenterCx,
-      centerCy: preloadCenterCy,
-      radius: preloadRadius,
-      loaded: preloadIndex,
-      total,
-      tile: { cx: coord.cx, cy: coord.cy, color: res.color },
-      done,
-    };
-    ctx.postMessage(progress);
+  const progress: WorkerLoadProgressMessage = {
+    type: 'load_progress',
+    centerCx: preloadCenterCx,
+    centerCy: preloadCenterCy,
+    radius: preloadRadius,
+    loaded: preloadIndex,
+    total,
+    tile: turnTiles[turnTiles.length - 1],
+    tiles: turnTiles,
+    done,
+  };
+  ctx.postMessage(progress);
 
-    if (done) {
-      return;
-    }
+  if (done) {
+    return;
   }
 
   preloadTimer = setTimeout(() => {
@@ -136,7 +135,8 @@ function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 |
   lastPreloadY = centerY;
 
   const win = chunks.beginCenterWindow(centerX, centerY);
-  const targetRadius: 1 | 2 | 3 | 4 | 5 = radiusOverride ?? chunks.getRadius();
+  const targetRadius: 1 | 2 | 3 | 4 | 5 =
+    radiusOverride ?? (Math.max(chunks.getRadius(), 5) as 1 | 2 | 3 | 4 | 5);
   preloadQueue = getSpiralChunkOrder(win.centerCx, win.centerCy, targetRadius);
   preloadIndex = 0;
   preloadCenterCx = win.centerCx;

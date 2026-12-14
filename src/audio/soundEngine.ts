@@ -502,14 +502,18 @@ export class SoundEngine {
       4: [196.0, 293.7, 440.0, 659.3],
       5: [130.8, 196.0, 311.1, 466.2],
       6: [261.6, 392.0, 523.2, 784.0, 1046.5],
+      7: [293.7, 440.0, 659.3, 880.0, 1318.5],
+      8: [246.9, 369.9, 554.4, 830.6, 1108.7],
+      9: [164.8, 246.9, 392.0, 622.3, 987.8],
+      10: [329.6, 493.9, 740.0, 1174.7, 1568.0],
     };
     const notes = baseFreqs[stage];
-    const dur = stage === 0 ? 0.35 : 0.72 + Math.min(stage, 6) * 0.1;
+    const dur = stage === 0 ? 0.35 : 0.72 + Math.min(stage, 10) * 0.08;
 
     for (let i = 0; i < notes.length; i++) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = (stage === 3 || stage === 5) && i === 0 ? 'sawtooth' : 'triangle';
+      osc.type = (stage === 3 || stage === 5 || stage === 9) && i === 0 ? 'sawtooth' : 'triangle';
       const f = notes[i];
       osc.frequency.setValueAtTime(stage === 0 ? f * 1.15 : f * 0.72, now);
       osc.frequency.exponentialRampToValueAtTime(f, now + 0.22);

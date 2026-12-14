@@ -2,6 +2,7 @@ import { MAT_NAME, MAT_STATE, MATERIAL_DEFS, StateKind } from '../sim/materials.
 import {
   BIOME_LABELS,
   EVOLUTION_STAGES,
+  POWER_CATEGORIES,
   POWER_LIST,
   Y_SEA_LEVEL,
   Y_SPACE,
@@ -9,6 +10,7 @@ import {
   type CellInspectInfo,
   type EvolutionStage,
   type KeyBindings,
+  type PowerCategoryId,
   type PowerId,
 } from '../types.ts';
 
@@ -25,14 +27,17 @@ export interface HUDState {
   inspectInfo?: CellInspectInfo | null;
   inspectScreenX?: number;
   inspectScreenY?: number;
+  hoverInfo?: CellInspectInfo | null;
   bindings?: KeyBindings;
   auraActive?: boolean;
   meditating?: boolean;
+  zoom?: number;
 }
 
 export interface HUDCallbacks {
   onSelectPower: (power: PowerId) => void;
   onToggleWheel?: () => void;
+  onZoomChange?: (zoom: number) => void;
 }
 
 const STATE_KIND_LABEL: Record<number, string> = {
@@ -71,8 +76,15 @@ export class HUD {
 
   private readonly hudLayer: HTMLDivElement;
   private readonly topLeft: HTMLDivElement;
+  private readonly topRight: HTMLDivElement;
+  private readonly zoomSlider: HTMLInputElement;
+  private readonly zoomValEl: HTMLSpanElement;
   private readonly bottomLeft: HTMLDivElement;
   private readonly bottomRight: HTMLDivElement;
+  private readonly hoverMatEl: HTMLDivElement;
+  private readonly hoverMatSwatch: HTMLSpanElement;
+  private readonly hoverMatName: HTMLSpanElement;
+  private readonly hoverMatTemp: HTMLSpanElement;
 
   // Top-left minimalist telemetry line
   private readonly altEl: HTMLSpanElement;
@@ -100,14 +112,17 @@ export class HUD {
   private readonly inspectState: HTMLSpanElement;
   private readonly inspectCoords: HTMLSpanElement;
 
-  // Unified Radial Power Wheel (14 flat geometric sectors)
+  // Unified Two-Ring Categorized Radial Power Wheel
   private readonly wheelOverlay: HTMLDivElement;
   private readonly wheelSlices: SVGPathElement[] = [];
+  private readonly wheelRimArcs: SVGPathElement[] = [];
+  private readonly wheelCatSlices: Map<PowerCategoryId, SVGPathElement> = new Map();
   private readonly wheelLabels: HTMLDivElement[] = [];
-  private readonly wheelHubDot: HTMLSpanElement;
+  private readonly wheelHubIcon: HTMLDivElement;
   private readonly wheelHubTitle: HTMLDivElement;
   private readonly wheelHubTrigger: HTMLDivElement;
   private readonly wheelHubDesc: HTMLDivElement;
+  private readonly wheelHubCat: HTMLDivElement;
 
   private wheelOpen = false;
   private hoveredIndex = 0;
@@ -139,6 +154,48 @@ export class HUD {
     // --- TOP-LEFT: SINGLE BORDERLESS TRANSLUCENT TELEMETRY LINE ---
     this.topLeft = document.createElement('div');
     this.topLeft.className = 'rs-hud-top-left';
+
+    // --- TOP-RIGHT: ZOOM BAR SLIDER ---
+    this.topRight = document.createElement('div');
+    this.topRight.className = 'rs-hud-top-right';
+
+    const zoomLabel = document.createElement('span');
+    zoomLabel.className = 'rs-zoom-label';
+    zoomLabel.textContent = 'ZOOM';
+
+    this.zoomSlider = document.createElement('input');
+    this.zoomSlider.type = 'range';
+    this.zoomSlider.min = '1';
+    this.zoomSlider.max = '8';
+    this.zoomSlider.step = '0.1';
+    this.zoomSlider.value = '2.6';
+    this.zoomSlider.className = 'rs-range rs-zoom-slider';
+    this.zoomSlider.setAttribute('aria-label', 'Camera zoom');
+
+    this.zoomValEl = document.createElement('span');
+    this.zoomValEl.className = 'rs-zoom-val';
+    this.zoomValEl.textContent = '2.6x';
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'rs-zoom-reset';
+    resetBtn.textContent = 'RESET';
+    resetBtn.title = 'Reset zoom to default (2.6x)';
+    resetBtn.addEventListener('click', () => {
+      const defZoom = 2.6;
+      this.zoomSlider.value = String(defZoom);
+      this.zoomValEl.textContent = '2.6x';
+      this.callbacks.onZoomChange?.(defZoom);
+    });
+
+    this.zoomSlider.addEventListener('input', () => {
+      const z = Number(this.zoomSlider.value);
+      this.zoomValEl.textContent = `${z.toFixed(1)}x`;
+      this.callbacks.onZoomChange?.(z);
+    });
+
+    this.topRight.append(zoomLabel, this.zoomSlider, this.zoomValEl, resetBtn);
+    this.hudLayer.appendChild(this.topRight);
 
     const teleMain = document.createElement('div');
     teleMain.className = 'rs-tele-line';
@@ -253,6 +310,15 @@ export class HUD {
     this.bottomRight.className = 'rs-hud-bottom-right';
     this.renderKeyHints();
 
+    this.hoverMatEl = document.createElement('div');
+    this.hoverMatEl.className = 'rs-hover-mat hidden';
+    this.hoverMatSwatch = document.createElement('span');
+    this.hoverMatSwatch.className = 'rs-hover-mat-swatch';
+    this.hoverMatName = document.createElement('span');
+    this.hoverMatTemp = document.createElement('span');
+    this.hoverMatTemp.className = 'rs-hover-mat-temp';
+    this.hoverMatEl.append(this.hoverMatSwatch, this.hoverMatName, this.hoverMatTemp);
+
     // --- FLOATING CELL INSPECTOR BOX ---
     this.inspectPill = document.createElement('div');
     this.inspectPill.className = 'rs-panel rs-inspect-box hidden';
@@ -277,7 +343,7 @@ export class HUD {
 
     this.inspectPill.append(inspectTop, inspectBot);
 
-    // --- UNIFIED RADIAL POWER WHEEL (14 FLAT GEOMETRIC SECTORS) ---
+    // --- TWO-RING CATEGORIZED RADIAL POWER WHEEL ---
     this.wheelOverlay = document.createElement('div');
     this.wheelOverlay.className = 'rs-wheel-overlay hidden';
 
@@ -286,46 +352,93 @@ export class HUD {
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const wheelSvg = document.createElementNS(svgNS, 'svg');
-    wheelSvg.setAttribute('viewBox', '-188 -188 376 376');
+    wheelSvg.setAttribute('viewBox', '-350 -350 700 700');
     wheelSvg.classList.add('rs-wheel-svg');
 
-    const sliceCount = POWER_LIST.length; // 14
-    const wheelSize = 376;
-    const wheelHalf = 188;
-    const innerR = 76;
-    const outerR = 174;
-    const gapRad = 0.022;
+    const sliceCount = POWER_LIST.length;
+    const wheelSize = 700;
+    const wheelHalf = 350;
+    const step = (Math.PI * 2) / sliceCount;
+
+    const makeArcPath = (rIn: number, rOut: number, a0: number, a1: number): string => {
+      const largeArc = a1 - a0 > Math.PI ? 1 : 0;
+      const x0i = Math.cos(a0) * rIn;
+      const y0i = Math.sin(a0) * rIn;
+      const x0o = Math.cos(a0) * rOut;
+      const y0o = Math.sin(a0) * rOut;
+      const x1o = Math.cos(a1) * rOut;
+      const y1o = Math.sin(a1) * rOut;
+      const x1i = Math.cos(a1) * rIn;
+      const y1i = Math.sin(a1) * rIn;
+      return [
+        `M ${x0i.toFixed(2)} ${y0i.toFixed(2)}`,
+        `L ${x0o.toFixed(2)} ${y0o.toFixed(2)}`,
+        `A ${rOut} ${rOut} 0 ${largeArc} 1 ${x1o.toFixed(2)} ${y1o.toFixed(2)}`,
+        `L ${x1i.toFixed(2)} ${y1i.toFixed(2)}`,
+        `A ${rIn} ${rIn} 0 ${largeArc} 0 ${x0i.toFixed(2)} ${y0i.toFixed(2)}`,
+        'Z',
+      ].join(' ');
+    };
+
+    // Inner Category Ring (r = 114..190)
+    const catInR = 114;
+    const catOutR = 190;
+    const catById = new Map(POWER_CATEGORIES.map((c) => [c.id, c]));
+
+    for (const cat of POWER_CATEGORIES) {
+      const firstIdx = POWER_LIST.findIndex((p) => p.category === cat.id);
+      let lastIdx = firstIdx;
+      while (lastIdx + 1 < sliceCount && POWER_LIST[lastIdx + 1].category === cat.id) {
+        lastIdx++;
+      }
+      if (firstIdx < 0) continue;
+
+      const ca0 = -Math.PI * 0.5 + firstIdx * step - step * 0.5 + 0.016;
+      const ca1 = -Math.PI * 0.5 + (lastIdx + 1) * step - step * 0.5 - 0.016;
+
+      const catPath = document.createElementNS(svgNS, 'path');
+      catPath.setAttribute('d', makeArcPath(catInR, catOutR, ca0, ca1));
+      catPath.classList.add('rs-wheel-cat-slice');
+      catPath.style.setProperty('--cat-color', cat.color);
+      catPath.style.setProperty('--cat-fill', cat.fill);
+      catPath.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.hoveredIndex = firstIdx;
+        this.syncWheelVisuals();
+      });
+      wheelSvg.append(catPath);
+      this.wheelCatSlices.set(cat.id, catPath);
+
+      const midA = (ca0 + ca1) * 0.5;
+      const midR = (catInR + catOutR) * 0.5;
+      const catLbl = document.createElement('div');
+      catLbl.className = 'rs-wheel-cat-label';
+      catLbl.style.left = `${((wheelHalf + Math.cos(midA) * midR) / wheelSize) * 100}%`;
+      catLbl.style.top = `${((wheelHalf + Math.sin(midA) * midR) / wheelSize) * 100}%`;
+      catLbl.innerHTML = `<span class="rs-wheel-cat-name">${cat.label}</span><span class="rs-wheel-cat-key">[${cat.hotkey}]</span>`;
+      wheelContainer.append(catLbl);
+    }
+
+    // Outer Power Ring (r = 196..334) + Colored Outer Rim Arc (r = 334..344)
+    const innerR = 196;
+    const outerR = 334;
+    const rimOuterR = 344;
+    const gapRad = 0.008;
 
     for (let i = 0; i < sliceCount; i++) {
       const power = POWER_LIST[i];
-      const step = (Math.PI * 2) / sliceCount;
+      const cat = catById.get(power.category);
+      const catColor = cat?.color ?? power.color;
       const a0 = -Math.PI * 0.5 + i * step - step * 0.5 + gapRad;
       const a1 = -Math.PI * 0.5 + (i + 1) * step - step * 0.5 - gapRad;
 
-      const x0i = Math.cos(a0) * innerR;
-      const y0i = Math.sin(a0) * innerR;
-      const x0o = Math.cos(a0) * outerR;
-      const y0o = Math.sin(a0) * outerR;
-      const x1o = Math.cos(a1) * outerR;
-      const y1o = Math.sin(a1) * outerR;
-      const x1i = Math.cos(a1) * innerR;
-      const y1i = Math.sin(a1) * innerR;
-
-      const d = [
-        `M ${x0i.toFixed(2)} ${y0i.toFixed(2)}`,
-        `L ${x0o.toFixed(2)} ${y0o.toFixed(2)}`,
-        `A ${outerR} ${outerR} 0 0 1 ${x1o.toFixed(2)} ${y1o.toFixed(2)}`,
-        `L ${x1i.toFixed(2)} ${y1i.toFixed(2)}`,
-        `A ${innerR} ${innerR} 0 0 0 ${x0i.toFixed(2)} ${y0i.toFixed(2)}`,
-        'Z',
-      ].join(' ');
-
       const path = document.createElementNS(svgNS, 'path');
-      path.setAttribute('d', d);
+      path.setAttribute('d', makeArcPath(innerR, outerR, a0, a1));
       path.classList.add('rs-wheel-slice');
       path.dataset.powerId = power.id;
       path.dataset.index = String(i);
-      path.style.setProperty('--slice-color', power.color);
+      path.style.setProperty('--slice-color', catColor);
       path.addEventListener('mousedown', (e) => {
         e.stopPropagation();
         e.preventDefault();
@@ -335,9 +448,15 @@ export class HUD {
       wheelSvg.append(path);
       this.wheelSlices.push(path);
 
-      // Slice label positioned at midpoint radius
+      const rimPath = document.createElementNS(svgNS, 'path');
+      rimPath.setAttribute('d', makeArcPath(outerR, rimOuterR, a0 - gapRad * 0.6, a1 + gapRad * 0.6));
+      rimPath.classList.add('rs-wheel-rim');
+      rimPath.style.setProperty('--cat-color', catColor);
+      wheelSvg.append(rimPath);
+      this.wheelRimArcs.push(rimPath);
+
       const midA = (a0 + a1) * 0.5;
-      const midR = innerR + (outerR - innerR) * 0.57;
+      const midR = innerR + (outerR - innerR) * 0.54;
       const lx = wheelHalf + Math.cos(midA) * midR;
       const ly = wheelHalf + Math.sin(midA) * midR;
 
@@ -345,12 +464,12 @@ export class HUD {
       lbl.className = 'rs-wheel-label';
       lbl.style.left = `${(lx / wheelSize) * 100}%`;
       lbl.style.top = `${(ly / wheelSize) * 100}%`;
-      const dot = document.createElement('span');
-      dot.className = 'rs-wheel-label-dot';
-      dot.style.background = power.color;
+      const iconEl = document.createElement('span');
+      iconEl.className = 'rs-wheel-label-icon';
+      iconEl.textContent = power.icon;
       const txt = document.createElement('span');
       txt.textContent = power.shortName.toUpperCase();
-      lbl.append(dot, txt);
+      lbl.append(iconEl, txt);
       wheelContainer.append(lbl);
       this.wheelLabels.push(lbl);
     }
@@ -358,8 +477,8 @@ export class HUD {
     const wheelHub = document.createElement('div');
     wheelHub.className = 'rs-wheel-hub';
 
-    this.wheelHubDot = document.createElement('span');
-    this.wheelHubDot.className = 'rs-wheel-hub-dot';
+    this.wheelHubIcon = document.createElement('div');
+    this.wheelHubIcon.className = 'rs-wheel-hub-icon';
 
     this.wheelHubTitle = document.createElement('div');
     this.wheelHubTitle.className = 'rs-wheel-hub-title';
@@ -370,15 +489,29 @@ export class HUD {
     this.wheelHubDesc = document.createElement('div');
     this.wheelHubDesc.className = 'rs-wheel-hub-desc';
 
-    wheelHub.append(this.wheelHubDot, this.wheelHubTitle, this.wheelHubTrigger, this.wheelHubDesc);
+    this.wheelHubCat = document.createElement('div');
+    this.wheelHubCat.className = 'rs-wheel-hub-cat';
+
+    wheelHub.append(
+      this.wheelHubIcon,
+      this.wheelHubTitle,
+      this.wheelHubTrigger,
+      this.wheelHubDesc,
+      this.wheelHubCat
+    );
+
+    const wheelFooter = document.createElement('div');
+    wheelFooter.className = 'rs-wheel-footer';
+    wheelFooter.textContent = '[Scroll] Cycle Powers  |  [Click Category] Focus  |  [Click Slice] Select Power';
 
     wheelContainer.append(wheelSvg, wheelHub);
-    this.wheelOverlay.append(wheelContainer);
+    this.wheelOverlay.append(wheelContainer, wheelFooter);
 
     this.hudLayer.append(
       this.topLeft,
       this.bottomLeft,
       this.bottomRight,
+      this.hoverMatEl,
       this.inspectPill,
       this.wheelOverlay
     );
@@ -417,6 +550,13 @@ export class HUD {
   }
 
   public update(state: HUDState): void {
+    if (state.zoom !== undefined && document.activeElement !== this.zoomSlider) {
+      if (Math.abs(Number(this.zoomSlider.value) - state.zoom) > 0.01) {
+        this.zoomSlider.value = String(state.zoom);
+        this.zoomValEl.textContent = `${state.zoom.toFixed(1)}x`;
+      }
+    }
+
     // HUD opacity
     const op = Math.max(0.2, Math.min(1, state.hudOpacity));
     if (Math.abs(op - this.lastOpacity) > 0.005) {
@@ -516,6 +656,18 @@ export class HUD {
 
     // Floating Cell Inspector box
     this.updateInspectPill(state.inspectInfo ?? null, state.inspectScreenX, state.inspectScreenY);
+    this.updateHoverMat(state.hoverInfo ?? null);
+  }
+
+  private updateHoverMat(info: CellInspectInfo | null): void {
+    if (!info) {
+      this.hoverMatEl.classList.add('hidden');
+      return;
+    }
+    this.hoverMatEl.classList.remove('hidden');
+    this.hoverMatSwatch.style.background = MAT_COLOR_BY_ID[info.mat] ?? '#8fb8ff';
+    this.hoverMatName.textContent = (MAT_NAME[info.mat] ?? `Mat #${info.mat}`).toUpperCase();
+    this.hoverMatTemp.textContent = `${Math.round(info.tempC)}°C`;
   }
 
   private updateInspectPill(
@@ -613,6 +765,7 @@ export class HUD {
 
   private syncWheelVisuals(): void {
     const focusMeta = POWER_LIST[this.hoveredIndex] ?? POWER_LIST[0];
+    const focusCat = POWER_CATEGORIES.find((c) => c.id === focusMeta.category);
 
     for (let i = 0; i < POWER_LIST.length; i++) {
       const p = POWER_LIST[i];
@@ -620,14 +773,21 @@ export class HUD {
       const isActive = p.id === this.activePower;
       this.wheelSlices[i].classList.toggle('is-hovered', isHovered);
       this.wheelSlices[i].classList.toggle('is-active', isActive);
+      this.wheelRimArcs[i]?.classList.toggle('is-hovered', isHovered);
       this.wheelLabels[i].classList.toggle('is-hovered', isHovered);
       this.wheelLabels[i].classList.toggle('is-active', isActive);
     }
 
-    this.wheelHubDot.style.background = focusMeta.color;
+    for (const [catId, el] of this.wheelCatSlices) {
+      el.classList.toggle('is-hovered', catId === focusMeta.category);
+    }
+
+    this.wheelHubIcon.textContent = focusMeta.icon;
     this.wheelHubTitle.textContent = focusMeta.name.toUpperCase();
-    this.wheelHubTrigger.textContent = focusMeta.triggerHint;
+    this.wheelHubTrigger.textContent = `[${focusMeta.triggerHint}]`;
     this.wheelHubDesc.textContent = focusMeta.description;
+    this.wheelHubCat.textContent = `◆ ${focusCat?.label ?? focusMeta.category.toUpperCase()} ◆`;
+    this.wheelHubCat.style.color = focusCat?.color ?? focusMeta.color;
   }
 
   public dispose(): void {

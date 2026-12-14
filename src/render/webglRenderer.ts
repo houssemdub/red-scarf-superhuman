@@ -181,8 +181,8 @@ vec3 computeSkyAndSpace(vec2 worldPos, float screenYNorm, out float dayFactor) {
 vec3 computeCavernBg(vec2 worldPos) {
   float depthT = clamp((worldPos.y - Y_CAVES_START) / (Y_DEEP_CORE - Y_CAVES_START), 0.0, 1.0);
   float rockTex = valueNoise(worldPos * 0.045) * 0.65 + valueNoise(worldPos * 0.14) * 0.35;
-  vec3 shallowCave = vec3(0.055, 0.06, 0.085);
-  vec3 deepCave = vec3(0.025, 0.022, 0.036);
+  vec3 shallowCave = vec3(0.085, 0.082, 0.105);
+  vec3 deepCave = vec3(0.032, 0.028, 0.042);
   vec3 col = mix(shallowCave, deepCave, depthT) * (0.78 + rockTex * 0.44);
   // Subtle planetary core heat glow near deep core
   float coreGlow = smoothstep(Y_DEEP_CORE - 360.0, Y_DEEP_CORE + 120.0, worldPos.y);
@@ -218,7 +218,7 @@ void main() {
   ivec2 gc = cellWorld - u_gridOrigin;
 
   bool inGrid = gc.x >= 0 && gc.y >= 0 && gc.x < u_gridSize.x && gc.y < u_gridSize.y;
-  float depthCavernT = smoothstep(Y_CAVES_START - 40.0, Y_CAVES_START + 140.0, worldPos.y);
+  float depthCavernT = smoothstep(48.0, Y_CAVES_START + 80.0, worldPos.y);
 
   if (!inGrid) {
     vec3 bg = mix(skyCol, cavernCol, depthCavernT);
@@ -231,8 +231,8 @@ void main() {
   int matId = int(floor(cell.r * 255.0 + 0.5));
   float skyLight = cell.a;
 
-  // Underground or enclosed cavern backdrop
-  float enclosedFactor = smoothstep(0.62, 0.12, skyLight) * smoothstep(20.0, 160.0, worldPos.y);
+  // Underground or enclosed cavern backdrop (smooth transition from twilight into rock shadow)
+  float enclosedFactor = smoothstep(0.86, 0.22, skyLight) * smoothstep(10.0, 95.0, worldPos.y);
   float cavernMix = clamp(max(depthCavernT, enclosedFactor), 0.0, 1.0);
   vec3 backdrop = mix(skyCol, cavernCol, cavernMix);
 

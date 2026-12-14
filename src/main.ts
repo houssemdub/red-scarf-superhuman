@@ -274,6 +274,9 @@ function bootstrap(): void {
         powers.openWheelFromUI(viewW, viewH);
       }
     },
+    onZoomChange: (zoom: number) => {
+      settings.graphics.zoom = Math.max(1, Math.min(8, zoom));
+    },
   });
 
   const teleportPlayer = (dest: TeleportDestination): void => {
@@ -863,6 +866,11 @@ function bootstrap(): void {
     const beams: OverlayBeamVFX[] = [];
     const cones: OverlayConeVFX[] = [];
     const rings: OverlayRingVFX[] = [...extraRings];
+    const portals: Array<{ x: number; y: number; radius: number; color: string; coreColor: string }> = [];
+    const meteors: Array<{ x: number; y: number; vx: number; vy: number; radius: number; age: number }> = [];
+    const discs: Array<{ x: number; y: number; radius: number; age: number }> = [];
+    const kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; color: string }> = [];
+    const friezaOrbs: Array<{ x: number; y: number; radius: number; charge: number }> = [];
     const lightningBolts: Array<{
       x0: number;
       y0: number;
@@ -877,6 +885,11 @@ function bootstrap(): void {
       rings,
       particles: extraParticles,
       lightningBolts,
+      portals,
+      meteors,
+      discs,
+      kiBlasts,
+      friezaOrbs,
     };
     let eyeDir: { x: number; y: number } | undefined;
 
@@ -987,6 +1000,51 @@ function bootstrap(): void {
             intensity: 0.65 + (v.power / 100) * 0.35,
           };
           break;
+        case 'portal':
+          portals.push({
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            color: v.color,
+            coreColor: v.coreColor,
+          });
+          break;
+        case 'meteor':
+          meteors.push({
+            x: v.x,
+            y: v.y,
+            vx: v.vx,
+            vy: v.vy,
+            radius: v.radius,
+            age: v.age,
+          });
+          break;
+        case 'disc':
+          discs.push({
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            age: v.age,
+          });
+          break;
+        case 'ki_blast':
+          kiBlasts.push({
+            x: v.x,
+            y: v.y,
+            vx: v.vx,
+            vy: v.vy,
+            radius: v.radius,
+            color: v.color,
+          });
+          break;
+        case 'frieza_orb':
+          friezaOrbs.push({
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            charge: v.charge,
+          });
+          break;
         case 'blink_flash':
           overlayVfx.blinkFlash = {
             x0: v.x0,
@@ -997,7 +1055,7 @@ function bootstrap(): void {
           };
           break;
         case 'shockwave_ring':
-          rings.push({
+          extraRings.push({
             x: v.x,
             y: v.y,
             radius: v.radius,
@@ -1112,6 +1170,8 @@ function bootstrap(): void {
         meditating: player.state.meditating,
         stage: player.state.evolutionStage,
         powerOutput: player.state.powerOutput,
+        transformCharge: player.state.transformCharge,
+        transformBurstTimer: player.state.transformBurstTimer,
         rig: poseToOverlayRig(player.rig.pose, eyeDir),
         scarf: {
           nodes: player.scarf.nodes,
@@ -1127,9 +1187,8 @@ function bootstrap(): void {
 
     // Cell inspector readout when Sandbox Inspector is active
     const inspectActive = sandboxDrawer.isOpen() && sandboxState.tool === 'inspect';
-    const inspectInfo = inspectActive
-      ? sim.inspect(Math.floor(input.mouseWorldX), Math.floor(input.mouseWorldY))
-      : null;
+    const hoverInfo = sim.inspect(Math.floor(input.mouseWorldX), Math.floor(input.mouseWorldY));
+    const inspectInfo = inspectActive ? hoverInfo : null;
 
     // Update unslopped HUD
     const biome = getBiomeAt(worldSeed, Math.floor(player.state.x), Math.floor(player.state.y));
@@ -1146,9 +1205,11 @@ function bootstrap(): void {
       inspectInfo,
       inspectScreenX: input.mouseScreenX,
       inspectScreenY: input.mouseScreenY,
+      hoverInfo,
       bindings: input.getBindings(),
       auraActive: player.state.auraActive,
       meditating: player.state.meditating,
+      zoom: settings.graphics.zoom,
     });
 
     input.endFrame();

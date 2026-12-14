@@ -31,19 +31,20 @@ const BIRD_PALETTE: Record<string, string> = {
 
 const DEER_FRAMES: readonly (readonly string[])[] = [
   // 0: standing alert (7x6)
-  ['....a.a', '.....#.', '.####b.', '.#####.', '.#...#.', '.#...#.'],
+  ['....a.a', '....##b', 'l####l.', '.#####.', '.#...#.', '.a...a.'],
   // 1: grazing head-down (7x6)
-  ['.......', '.......', '.####..', '.#####a', '.#..###', '.#..#.b'],
+  ['.......', '.......', 'l###...', '.#####a', '.#..##b', '.a..#.a'],
   // 2: trot stride A (7x6)
-  ['....a.a', '.....#.', '.####b.', '.#####.', '#....#.', '#.....#'],
+  ['....a.a', '....##b', 'l####l.', '.#####.', '#....#.', 'a.....a'],
   // 3: trot stride B (7x6)
-  ['....a.a', '.....#.', '.####b.', '.#####.', '..#.#..', '.#...#.'],
+  ['....a.a', '....##b', 'l####l.', '.#####.', '..#.#..', '.a...a.'],
 ];
 
 const DEER_PALETTE: Record<string, string> = {
-  '#': '#0c0e14',
-  a: '#3a3026',
-  b: '#1d1a18',
+  '#': '#9c663b',
+  l: '#d9b589',
+  a: '#5c3b24',
+  b: '#221814',
 };
 
 const FISH_FRAMES: readonly (readonly string[])[] = [
@@ -211,6 +212,41 @@ export interface OverlayVFX {
     radius: number;
     charge: number;
   } | null;
+  portals?: ReadonlyArray<{
+    x: number;
+    y: number;
+    radius: number;
+    color: string;
+    coreColor: string;
+  }>;
+  meteors?: ReadonlyArray<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius: number;
+    age: number;
+  }>;
+  discs?: ReadonlyArray<{
+    x: number;
+    y: number;
+    radius: number;
+    age: number;
+  }>;
+  kiBlasts?: ReadonlyArray<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius: number;
+    color: string;
+  }>;
+  friezaOrbs?: ReadonlyArray<{
+    x: number;
+    y: number;
+    radius: number;
+    charge: number;
+  }>;
 }
 
 export interface OverlayWildlife {
@@ -258,6 +294,8 @@ export interface OverlayRenderState {
     meditating?: boolean;
     stage: EvolutionStage;
     powerOutput: number;
+    transformCharge?: number;
+    transformBurstTimer?: number;
     rig: OverlayRigView;
     scarf: OverlayScarfView;
     afterimages?: readonly OverlayAfterimage[];
@@ -346,9 +384,12 @@ export class OverlayRenderer {
       this.drawAfterimages(ctx, state.player.afterimages, state.player.stage);
     }
 
-    // 5. Transformation Auras behind protagonist
+    // 5. Transformation Auras & C-Charge DBZ Ki Pillar behind protagonist
     if (state.player.stage > 0) {
       this.drawTransformationAura(ctx, state.player, state.timeSec);
+    }
+    if ((state.player.transformCharge ?? 0) > 0.02 || (state.player.transformBurstTimer ?? 0) > 0.02) {
+      this.drawChargeAura(ctx, state.player, state.timeSec);
     }
 
     // 5b. Calm Meditation Pose breath halo & rising pixel motes
@@ -356,9 +397,34 @@ export class OverlayRenderer {
       this.drawMeditationVisual(ctx, state.player, state.timeSec);
     }
 
-    // 6. Protective Aura bubble (back layer)
+    // 6. Protective Aura bubble & Portals (back layer)
     if (state.vfx?.protectiveAura?.active) {
       this.drawProtectiveAura(ctx, state.vfx.protectiveAura, state.player.stage, state.timeSec);
+    }
+    if (state.vfx?.portals) {
+      for (const portal of state.vfx.portals) {
+        this.drawPortalVFX(ctx, portal, state.timeSec);
+      }
+    }
+    if (state.vfx?.meteors) {
+      for (const meteor of state.vfx.meteors) {
+        this.drawMeteorVFX(ctx, meteor, state.timeSec);
+      }
+    }
+    if (state.vfx?.discs) {
+      for (const disc of state.vfx.discs) {
+        this.drawDiscVFX(ctx, disc, state.timeSec);
+      }
+    }
+    if (state.vfx?.kiBlasts) {
+      for (const kb of state.vfx.kiBlasts) {
+        this.drawKiBlastVFX(ctx, kb);
+      }
+    }
+    if (state.vfx?.friezaOrbs) {
+      for (const orb of state.vfx.friezaOrbs) {
+        this.drawFriezaSupernovaVFX(ctx, orb, state.timeSec);
+      }
     }
 
     // 7. True Pixel-Art 16-node Crimson Red Scarf
@@ -947,6 +1013,621 @@ export class OverlayRenderer {
         const my = Math.sin(a) * rad * 1.15 - Math.sin(timeSec * 1.5 + i) * 3;
         fillPixel(ctx, mx, my, i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? '#d4f0ff' : '#66b8ff');
       }
+    } else if (stage === 7) {
+      // Stage 7 (Tempest Sovereign): swirling azure gale spirals, storm-cloud base wisps & fulgurite gold lightning forks
+      const r = 32 * powerScale;
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.6);
+      glow.addColorStop(0, 'rgba(220, 252, 255, 0.72)');
+      glow.addColorStop(0.35, 'rgba(28, 212, 255, 0.42)');
+      glow.addColorStop(0.75, 'rgba(255, 244, 143, 0.14)');
+      glow.addColorStop(1, 'rgba(0, 140, 220, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+      // Dual spiraling cyclone ribbons rising around body
+      for (let strand = 0; strand < 2; strand++) {
+        ctx.strokeStyle = strand === 0 ? 'rgba(28, 212, 255, 0.78)' : 'rgba(255, 244, 143, 0.58)';
+        ctx.lineWidth = strand === 0 ? 1.5 : 1.05;
+        ctx.beginPath();
+        for (let step = 0; step <= 18; step++) {
+          const t = step / 18;
+          const phase = timeSec * (strand === 0 ? 7.5 : -6.2) + strand * Math.PI + t * 5.2;
+          const rx = (16 - t * 6 + Math.sin(timeSec * 8 + t * 4) * 2) * powerScale;
+          const px = Math.cos(phase) * rx;
+          const py = 12 - t * 32 * powerScale + Math.sin(phase) * 2.5;
+          if (step === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+
+      // Hovering storm-cloud wisps near feet
+      ctx.globalAlpha = 0.55;
+      for (let c = 0; c < 4; c++) {
+        const cxOff = Math.sin(timeSec * 3.1 + c * 1.7) * 11 * powerScale;
+        const cyOff = 10 + Math.cos(timeSec * 4.2 + c * 2.1) * 1.8;
+        ctx.fillStyle = c % 2 === 0 ? '#7de6ff' : '#d8f7ff';
+        ctx.beginPath();
+        ctx.ellipse(cxOff, cyOff, 5.5 * powerScale, 2.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Jagged fulgurite gold & cyan lightning forks
+      ctx.globalAlpha = 0.92;
+      const arcSeed = Math.floor(timeSec * 22);
+      for (let aIdx = 0; aIdx < 4; aIdx++) {
+        const startA = (arcSeed * 1.9 + aIdx * 1.57) % (Math.PI * 2);
+        let lx = Math.cos(startA) * 7;
+        let ly = Math.sin(startA) * 8 - 1;
+        for (let seg = 1; seg <= 3; seg++) {
+          const sa = startA + seg * 0.42 * (aIdx % 2 === 0 ? 1 : -1);
+          const dist = (7 + seg * 5.2) * powerScale;
+          const nx = Math.cos(sa) * dist + Math.sin(arcSeed * 9 + seg * 11 + aIdx) * 3.2;
+          const ny = Math.sin(sa) * dist + Math.cos(arcSeed * 7 + seg * 13 + aIdx) * 3.2 - 1;
+          drawPixelLine(ctx, lx, ly, nx, ny, 1, seg === 2 ? '#fff48f' : '#1cd4ff');
+          lx = nx;
+          ly = ny;
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else if (stage === 8) {
+      // Stage 8 (Chronos Fracture): geometric astrolabe dials, hour ticks & orbiting temporal diamond shards
+      const r = 34 * powerScale;
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.55);
+      glow.addColorStop(0, 'rgba(205, 255, 248, 0.72)');
+      glow.addColorStop(0.36, 'rgba(94, 123, 255, 0.42)');
+      glow.addColorStop(0.75, 'rgba(128, 255, 232, 0.16)');
+      glow.addColorStop(1, 'rgba(50, 75, 220, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+      // Counter-rotating concentric segmented astrolabe rings + 12 clockwork ticks
+      const outerR = 20 * powerScale;
+      const innerR = 13.5 * powerScale;
+      ctx.strokeStyle = 'rgba(94, 123, 255, 0.85)';
+      ctx.lineWidth = 1.1;
+      for (let seg = 0; seg < 4; seg++) {
+        const a0 = timeSec * 1.2 + seg * (Math.PI / 2);
+        ctx.beginPath();
+        ctx.arc(0, -1, outerR, a0, a0 + Math.PI * 0.34);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(128, 255, 232, 0.8)';
+      ctx.lineWidth = 0.95;
+      for (let seg = 0; seg < 3; seg++) {
+        const a0 = -timeSec * 1.85 + seg * ((Math.PI * 2) / 3);
+        ctx.beginPath();
+        ctx.arc(0, -1, innerR, a0, a0 + Math.PI * 0.44);
+        ctx.stroke();
+      }
+
+      // 12 precision chrono ticks
+      for (let tick = 0; tick < 12; tick++) {
+        const a = (tick / 12) * Math.PI * 2 + timeSec * 0.4;
+        const r0 = 17.2 * powerScale;
+        const r1 = (tick % 3 === 0 ? 22.2 : 19.8) * powerScale;
+        drawPixelLine(
+          ctx,
+          Math.cos(a) * r0,
+          Math.sin(a) * r0 - 1,
+          Math.cos(a) * r1,
+          Math.sin(a) * r1 - 1,
+          1,
+          tick % 3 === 0 ? '#ffffff' : '#80ffe8'
+        );
+      }
+
+      // 4 orbiting temporal diamond shards
+      for (let sIdx = 0; sIdx < 4; sIdx++) {
+        const a = timeSec * 2.1 + (sIdx * Math.PI) / 2;
+        const sx = Math.cos(a) * 16.5 * powerScale;
+        const sy = Math.sin(a) * 16.5 * powerScale - 1;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(a + Math.PI / 4);
+        ctx.fillStyle = sIdx % 2 === 0 ? '#80ffe8' : '#ffffff';
+        ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    } else if (stage === 9) {
+      // Stage 9 (Abyssal Nova): obsidian singularity core, tilted magenta accretion disk & polar jets
+      const r = 36 * powerScale;
+      const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, r * 1.6);
+      glow.addColorStop(0, 'rgba(12, 2, 18, 0.85)');
+      glow.addColorStop(0.28, 'rgba(255, 31, 122, 0.56)');
+      glow.addColorStop(0.64, 'rgba(255, 184, 240, 0.22)');
+      glow.addColorStop(1, 'rgba(140, 10, 80, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Event horizon ring around silhouette
+      const coreR = Math.round(13.5 * powerScale);
+      drawPixelRing(ctx, 0, -1, coreR, '#0a0210');
+      drawPixelRing(ctx, 0, -1, coreR + 1, '#ff1f7a');
+
+      ctx.globalCompositeOperation = 'lighter';
+      // Polar vertical plasma jets
+      const jetH = (26 + 4 * Math.sin(timeSec * 14)) * powerScale;
+      const jetGrad = ctx.createLinearGradient(0, -jetH, 0, jetH);
+      jetGrad.addColorStop(0, 'rgba(255, 31, 122, 0)');
+      jetGrad.addColorStop(0.35, 'rgba(255, 184, 240, 0.72)');
+      jetGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.9)');
+      jetGrad.addColorStop(0.65, 'rgba(255, 184, 240, 0.72)');
+      jetGrad.addColorStop(1, 'rgba(255, 31, 122, 0)');
+      ctx.fillStyle = jetGrad;
+      ctx.fillRect(-1.4, -jetH, 2.8, jetH * 2);
+
+      // Tilted relativistic accretion disk + streaking plasma knots
+      ctx.save();
+      ctx.rotate(-0.34);
+      ctx.scale(1, 0.34);
+      for (let ring = 0; ring < 2; ring++) {
+        ctx.strokeStyle = ring === 0 ? 'rgba(255, 31, 122, 0.9)' : 'rgba(255, 184, 240, 0.75)';
+        ctx.lineWidth = ring === 0 ? 2.2 : 1.3;
+        ctx.beginPath();
+        ctx.arc(0, 0, (21 + ring * 5.5) * powerScale, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let k = 0; k < 12; k++) {
+        const a = timeSec * 4.4 + (k / 12) * Math.PI * 2;
+        const rad = (19 + (k % 3) * 3.5) * powerScale;
+        fillPixel(ctx, Math.cos(a) * rad, Math.sin(a) * rad, k % 2 === 0 ? '#ffffff' : '#ff1f7a');
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    } else if (stage >= 10) {
+      // Stage 10 (Scarlet Zenith): rig-anchored celestial halo over head + facing/flight-swept scarlet ribbon wings
+      const spineDx = player.rig.neck.x - player.rig.pelvis.x;
+      const spineDy = player.rig.neck.y - player.rig.pelvis.y;
+      const spineLen = Math.hypot(spineDx, spineDy) || 1;
+      const ux = spineDx / spineLen;
+      const uy = spineDy / spineLen;
+      const spineAngle = Math.atan2(ux, -uy);
+
+      const headDx = player.rig.head.x - player.rig.neck.x;
+      const headDy = player.rig.head.y - player.rig.neck.y;
+      const headLen = Math.hypot(headDx, headDy) || 1;
+      const hx = headLen > 0.2 ? headDx / headLen : ux;
+      const hy = headLen > 0.2 ? headDy / headLen : uy;
+      const headAngle = Math.atan2(hx, -hy);
+
+      const facing = (player.rig.facing ?? player.facing ?? 1) < 0 ? -1 : 1;
+      const flightBlend = player.flying ? Math.min(1, Math.max(0, (player.speed - 45) / 180)) : 0;
+      const medBlend = player.meditating ? 1 : 0;
+      const chargeBlend = Math.min(1, (player.transformCharge ?? 0) + (player.transformBurstTimer ?? 0));
+
+      const pulse = 1 + 0.06 * Math.sin(timeSec * 8);
+      const r = 40 * powerScale * pulse;
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.65);
+      glow.addColorStop(0, 'rgba(255, 248, 225, 0.88)');
+      glow.addColorStop(0.34, 'rgba(255, 20, 57, 0.5)');
+      glow.addColorStop(0.72, 'rgba(255, 245, 214, 0.18)');
+      glow.addColorStop(1, 'rgba(255, 20, 57, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.65, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Anchored at upper back (rig.neck) in body-rotated space so wings always trail behind -facing & tilt with spine
+      ctx.save();
+      ctx.translate(player.rig.neck.x - cx, player.rig.neck.y - cy);
+      ctx.rotate(spineAngle);
+
+      const flapSpeed = 3.9 + flightBlend * 6.4 - medBlend * 1.6 + chargeBlend * 5.0;
+      const spreadScale = (1 + chargeBlend * 0.22 - medBlend * 0.14) * powerScale;
+      // Sweep wings backward along -facing and further toward tail (+Y in body space) during high-speed flight
+      const sweepY = flightBlend * 13.5 + medBlend * 4.5;
+      const rootX = -facing * 1.0;
+
+      for (let layer = 0; layer < 2; layer++) {
+        // layer 0: far upper shoulder wing; layer 1: near slightly lower wing for 2.5D depth
+        const layerOffY = layer === 0 ? -0.4 : 1.4;
+        const layerScale = layer === 0 ? 0.92 : 1.05;
+        for (let w = 0; w < 3; w++) {
+          const flapWave = Math.sin(timeSec * flapSpeed - w * 0.58 + layer * 0.75);
+          const tipWave = Math.sin(timeSec * (flapSpeed + 3.2) - w * 0.9 + layer * 1.1);
+          const span = (17 + w * 5.2 - flightBlend * 2.5) * spreadScale * layerScale;
+          const baseLift = (-11 + w * 5.6 + layer * 2.2) * (1 - flightBlend * 0.45) + sweepY;
+          const midLift = baseLift - 4.5 + flapWave * (1.9 + flightBlend * 1.8 - medBlend * 1.0);
+          const tipLift = baseLift + flapWave * (3.2 + flightBlend * 2.6 - medBlend * 1.5) + tipWave * 1.4;
+          const tipX = -facing * (span + tipWave * 1.2);
+          const midX = -facing * span * 0.56;
+
+          ctx.globalAlpha = (layer === 0 ? 0.58 : 0.78) - w * 0.14;
+          ctx.fillStyle = w === 0 ? '#fff5d6' : layer === 0 && w === 1 ? '#ff4a68' : '#ff1439';
+          ctx.beginPath();
+          ctx.moveTo(rootX, layerOffY + w * 1.4);
+          ctx.quadraticCurveTo(midX, midLift - 2.6, tipX, tipLift);
+          ctx.quadraticCurveTo(midX, midLift + 3.4, rootX, layerOffY + 2.6 + w * 1.4);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      // Celestial halo crown locked directly above rig.head along head-to-neck axis
+      const haloDist = 5.1 + 0.65 * Math.sin(timeSec * 4.2);
+      const haloX = player.rig.head.x - cx + hx * haloDist;
+      const haloY = player.rig.head.y - cy + hy * haloDist;
+      const haloRx = (7.2 + 0.35 * Math.sin(timeSec * 5.5)) * powerScale;
+      const haloRy = 2.15;
+
+      ctx.save();
+      ctx.translate(haloX, haloY);
+      ctx.rotate(headAngle - facing * 0.14);
+      ctx.globalAlpha = 0.92;
+      ctx.strokeStyle = '#ff1439';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, haloRx, haloRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff5d6';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, haloRx, haloRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Orbiting zenith glint circling the halo ring
+      const crownA = timeSec * 2.6 * facing;
+      fillPixel(ctx, Math.cos(crownA) * haloRx, Math.sin(crownA) * haloRy, '#ffffff');
+      ctx.restore();
+
+      // 4-point starlight glints drifting in orbital aura
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + timeSec * 0.9 * facing;
+        const rad = (17 + 4 * Math.sin(timeSec * 3.5 + i * 1.7)) * powerScale;
+        const sx = Math.cos(a) * rad;
+        const sy = Math.sin(a) * rad * 1.15 - 1;
+        const glintCol = i % 2 === 0 ? '#fff5d6' : '#ff1439';
+        fillPixel(ctx, sx, sy, '#ffffff');
+        fillPixel(ctx, sx - 1, sy, glintCol);
+        fillPixel(ctx, sx + 1, sy, glintCol);
+        fillPixel(ctx, sx, sy - 1, glintCol);
+        fillPixel(ctx, sx, sy + 1, glintCol);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+  }
+
+  private drawChargeAura(
+    ctx: CanvasRenderingContext2D,
+    player: OverlayRenderState['player'],
+    timeSec: number
+  ): void {
+    const cx = Math.floor((player.rig.neck.x + player.rig.pelvis.x) * 0.5);
+    const cy = Math.floor((player.rig.neck.y + player.rig.pelvis.y) * 0.5);
+    const charge = Math.max(0, Math.min(1, player.transformCharge ?? 0));
+    const burst = Math.max(0, Math.min(1, player.transformBurstTimer ?? 0));
+    const targetStage = Math.max(
+      1,
+      Math.min(EVOLUTION_STAGES.length - 1, player.stage + (burst > 0.1 ? 0 : 1))
+    ) as EvolutionStage;
+    const nextMeta = EVOLUTION_STAGES[targetStage];
+    const col = nextMeta.auraColor;
+    const secCol = nextMeta.secondaryColor;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Shared subtle base radiance scaled by stage + charge
+    const baseGlowR = 26 + charge * 36 + burst * 48 + targetStage * 2;
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, baseGlowR);
+    glow.addColorStop(0, '#ffffff');
+    glow.addColorStop(0.28, col);
+    glow.addColorStop(0.68, secCol);
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = Math.min(0.8, 0.22 + charge * 0.4 + burst * 0.5);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, baseGlowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Unique per-stage C-charge choreography (Stages 1..10)
+    if (targetStage === 1) {
+      // Stage I (Awakened Surge): warm golden flame plume + pulsing amber ground fissures
+      const h = 44 + charge * 85 + burst * 90;
+      const w = 10 + charge * 14 + burst * 18;
+      const grad = ctx.createLinearGradient(0, 12, 0, -h);
+      grad.addColorStop(0, secCol);
+      grad.addColorStop(0.35, col);
+      grad.addColorStop(1, 'rgba(255, 183, 51, 0)');
+      ctx.globalAlpha = 0.45 + charge * 0.45 + burst * 0.4;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.7, 12);
+      ctx.quadraticCurveTo(0, -h * 0.45, 0, -h);
+      ctx.quadraticCurveTo(w * 0.25, -h * 0.4, w * 0.7, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      for (let i = 0; i < 14; i++) {
+        const life = (timeSec * (2.1 + charge * 1.4) + i * 0.14) % 1;
+        ctx.globalAlpha = (1 - life) * 0.9;
+        fillPixel(ctx, Math.sin(i * 3.7 + timeSec * 5) * w * 0.7, 10 - life * h * 0.75, i % 2 === 0 ? '#ffffff' : col);
+      }
+    } else if (targetStage === 2) {
+      // Stage II (Voltaic Tempest): converging teal lightning cage & snapping ground electric circuit
+      const cageR = 26 - charge * 9 + burst * 28;
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 10, cageR, cageR * 0.28, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const seed = Math.floor(timeSec * 30);
+      const count = 4 + Math.floor(charge * 6);
+      for (let aIdx = 0; aIdx < count; aIdx++) {
+        const a0 = (seed * 1.7 + aIdx * ((Math.PI * 2) / count)) % (Math.PI * 2);
+        let lx = Math.cos(a0) * cageR;
+        let ly = Math.sin(a0) * cageR;
+        for (let seg = 1; seg <= 3; seg++) {
+          const frac = 1 - seg / 3.4;
+          const nx = Math.cos(a0) * cageR * frac + Math.sin(seed * 11 + seg * 7 + aIdx) * 4;
+          const ny = Math.sin(a0) * cageR * frac + Math.cos(seed * 9 + seg * 13 + aIdx) * 4;
+          drawPixelLine(ctx, lx, ly, nx, ny, 1, seg % 2 === 0 ? '#ffffff' : col);
+          lx = nx;
+          ly = ny;
+        }
+      }
+    } else if (targetStage === 3) {
+      // Stage III (Crimson Overdrive): serrated crimson pressure spikes & shaking ground shockwaves
+      const r = 14 + charge * 16 + burst * 24;
+      for (let k = 0; k < 2; k++) {
+        const rt = (timeSec * (3.2 + charge * 2.5) + k * 0.5) % 1;
+        const rx = 10 + rt * (26 + charge * 26 + burst * 30);
+        ctx.globalAlpha = (1 - rt) * (0.6 + charge * 0.35);
+        ctx.strokeStyle = k === 0 ? col : secCol;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(0, 10, rx, rx * 0.3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 0.85;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + Math.sin(timeSec * 16 + i) * 0.2;
+        const len = r + ((i % 2 === 0 ? 1 : 0.6) * (10 + Math.sin(timeSec * 24 + i * 3) * 6));
+        drawPixelLine(ctx, Math.cos(a) * 6, Math.sin(a) * 6, Math.cos(a) * len, Math.sin(a) * len, 1, i % 3 === 0 ? '#ffffff' : col);
+      }
+    } else if (targetStage === 4) {
+      // Stage IV (Solar Corona): contracting molten solar flare petals condensing into a radiant mini-sun
+      const orbR = 6 + charge * 10 + burst * 26;
+      ctx.globalAlpha = 0.75 + burst * 0.25;
+      ctx.fillStyle = '#fff5cc';
+      ctx.beginPath();
+      ctx.arc(0, -1, orbR * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+
+      const petalReach = (34 - charge * 18 + burst * 36);
+      for (let p = 0; p < 8; p++) {
+        const a = timeSec * 2.4 + (p / 8) * Math.PI * 2;
+        drawPixelLine(
+          ctx,
+          Math.cos(a) * petalReach,
+          Math.sin(a) * petalReach - 1,
+          Math.cos(a) * orbR * 0.5,
+          Math.sin(a) * orbR * 0.5 - 1,
+          2,
+          p % 2 === 0 ? col : secCol
+        );
+      }
+    } else if (targetStage === 5) {
+      // Stage V (Void Eclipse): inward-imploding dark eclipse vortex pulling violet gravity streams inside
+      ctx.globalCompositeOperation = 'source-over';
+      const eclipseR = Math.round(18 - charge * 7 + burst * 28);
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#07020e';
+      ctx.beginPath();
+      ctx.arc(0, -1, Math.max(4, eclipseR * 0.7), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      drawPixelRing(ctx, 0, -1, Math.max(5, eclipseR * 0.75), col);
+
+      for (let i = 0; i < 16; i++) {
+        const life = (timeSec * (1.8 + charge * 2.2) + i / 16) % 1;
+        const a = i * 2.4 + life * 2.8;
+        const dist = (38 + burst * 28) * (1 - life);
+        const mx = Math.cos(a) * dist;
+        const my = Math.sin(a) * dist - 1;
+        ctx.globalAlpha = Math.sin(life * Math.PI);
+        drawPixelLine(ctx, mx, my, mx * 0.82, my * 0.82, 1, i % 2 === 0 ? col : secCol);
+      }
+    } else if (targetStage === 6) {
+      // Stage VI (Ascended Luminescence): 3 nested rotating hexagonal/diamond light seals aligning
+      for (let s = 0; s < 3; s++) {
+        const sealR = (14 + s * 7 + burst * 20) * (1 - charge * 0.18);
+        const rot = timeSec * (s % 2 === 0 ? 1.8 : -1.5) * (1 - charge * 0.5) + s * 0.7;
+        const sides = s === 1 ? 6 : 4;
+        ctx.globalAlpha = 0.65 + charge * 0.3;
+        ctx.strokeStyle = s === 0 ? '#ffffff' : s === 1 ? col : secCol;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        for (let v = 0; v <= sides; v++) {
+          const a = rot + (v / sides) * Math.PI * 2;
+          const vx = Math.cos(a) * sealR;
+          const vy = Math.sin(a) * sealR - 1;
+          if (v === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.stroke();
+      }
+    } else if (targetStage === 7) {
+      // Stage VII (Tempest Sovereign): twin helical gale funnels whipping skyward + thunderhead arcs
+      const funnelH = 60 + charge * 110 + burst * 120;
+      for (let hIdx = 0; hIdx < 2; hIdx++) {
+        ctx.strokeStyle = hIdx === 0 ? col : secCol;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.75 + charge * 0.25;
+        ctx.beginPath();
+        for (let k = 0; k <= 24; k++) {
+          const t = k / 24;
+          const rad = (9 + t * (18 + charge * 16 + burst * 20));
+          const ang = timeSec * 12 + hIdx * Math.PI + t * 8.5;
+          const px = Math.cos(ang) * rad;
+          const py = 12 - t * funnelH;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      // Vertical lightning strikes down the funnel
+      const seed = Math.floor(timeSec * 26);
+      for (let b = 0; b < 3; b++) {
+        let bx = Math.sin(seed * 5 + b * 11) * 14;
+        let by = -funnelH * 0.75;
+        for (let seg = 1; seg <= 4; seg++) {
+          const nx = bx * 0.55 + Math.sin(seed * 9 + seg * 7 + b) * 5;
+          const ny = by + (funnelH * 0.75 + 10) / 4;
+          drawPixelLine(ctx, bx, by, nx, ny, 1, seg % 2 === 0 ? '#ffffff' : secCol);
+          bx = nx;
+          by = ny;
+        }
+      }
+    } else if (targetStage === 8) {
+      // Stage VIII (Chronos Fracture): locking concentric clockwork dials & 6 converging temporal shards
+      const dialR = 26 + (1 - charge) * 14 + burst * 28;
+      ctx.globalAlpha = 0.8 + burst * 0.2;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -1, dialR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = secCol;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(0, -1, dialR * 0.68, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let t = 0; t < 12; t++) {
+        const a = (t / 12) * Math.PI * 2 + timeSec * (2.5 - charge * 2.0);
+        drawPixelLine(
+          ctx,
+          Math.cos(a) * dialR * 0.85,
+          Math.sin(a) * dialR * 0.85 - 1,
+          Math.cos(a) * dialR * 1.05,
+          Math.sin(a) * dialR * 1.05 - 1,
+          1,
+          '#ffffff'
+        );
+      }
+
+      for (let sIdx = 0; sIdx < 6; sIdx++) {
+        const a = timeSec * 3.2 + (sIdx / 6) * Math.PI * 2;
+        const dist = (34 - charge * 22 + burst * 34);
+        const sx = Math.cos(a) * dist;
+        const sy = Math.sin(a) * dist - 1;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(a + Math.PI / 4);
+        ctx.fillStyle = sIdx % 2 === 0 ? secCol : '#ffffff';
+        ctx.fillRect(-2, -2, 4, 4);
+        ctx.restore();
+      }
+    } else if (targetStage === 9) {
+      // Stage IX (Abyssal Nova): collapsing relativistic accretion vortex + blinding vertical polar beams
+      const jetH = 65 + charge * 130 + burst * 145;
+      const beamW = 4 + charge * 7 + burst * 16;
+      const beamGrad = ctx.createLinearGradient(0, -jetH, 0, jetH * 0.35);
+      beamGrad.addColorStop(0, 'rgba(255, 31, 122, 0)');
+      beamGrad.addColorStop(0.55, col);
+      beamGrad.addColorStop(0.75, '#ffffff');
+      beamGrad.addColorStop(1, 'rgba(255, 31, 122, 0)');
+      ctx.globalAlpha = 0.45 + charge * 0.45 + burst * 0.5;
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(-beamW * 0.5, -jetH, beamW, jetH * 1.35);
+
+      ctx.save();
+      ctx.rotate(-0.3);
+      ctx.scale(1, 0.35);
+      for (let ring = 0; ring < 3; ring++) {
+        const r = (18 + ring * 9) * (1 - charge * 0.35) + burst * 28;
+        ctx.strokeStyle = ring === 0 ? '#ffffff' : ring === 1 ? col : secCol;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      for (let i = 0; i < 18; i++) {
+        const life = (timeSec * (2.6 + charge * 2.0) + i / 18) % 1;
+        const a = i * 1.9 + life * 4.5;
+        const dist = (42 + burst * 28) * (1 - life);
+        ctx.globalAlpha = Math.sin(life * Math.PI);
+        fillPixel(ctx, Math.cos(a) * dist, Math.sin(a) * dist - 1, i % 2 === 0 ? col : '#ffffff');
+      }
+    } else {
+      // Stage X (Scarlet Zenith): unfurling cosmic crimson ribbon banners + towering starlight pillar + constellations
+      const pillarH = 72 + charge * 150 + burst * 170;
+      const pillarW = 12 + charge * 24 + burst * 36;
+      const pillarGrad = ctx.createLinearGradient(0, 14, 0, -pillarH);
+      pillarGrad.addColorStop(0, '#ffffff');
+      pillarGrad.addColorStop(0.25, secCol);
+      pillarGrad.addColorStop(0.6, col);
+      pillarGrad.addColorStop(1, 'rgba(255, 20, 57, 0)');
+      ctx.globalAlpha = Math.min(0.95, 0.32 + charge * 0.55 + burst * 0.65);
+      ctx.fillStyle = pillarGrad;
+      ctx.beginPath();
+      ctx.moveTo(-pillarW * 0.65, 14);
+      ctx.lineTo(-pillarW * 0.18, -pillarH);
+      ctx.lineTo(pillarW * 0.18, -pillarH);
+      ctx.lineTo(pillarW * 0.65, 14);
+      ctx.closePath();
+      ctx.fill();
+
+      // Unfurling scarlet-white zenith banners anchored to upper back, rotating with spine & trailing behind facing
+      const spineDx = player.rig.neck.x - player.rig.pelvis.x;
+      const spineDy = player.rig.neck.y - player.rig.pelvis.y;
+      const spineLen = Math.hypot(spineDx, spineDy) || 1;
+      const spineAngle = Math.atan2(spineDx / spineLen, -(spineDy / spineLen));
+      const facing = (player.rig.facing ?? player.facing ?? 1) < 0 ? -1 : 1;
+
+      ctx.save();
+      ctx.translate(player.rig.neck.x - cx, player.rig.neck.y - cy);
+      ctx.rotate(spineAngle);
+      for (let layer = 0; layer < 2; layer++) {
+        for (let b = 0; b < 3; b++) {
+          const span = (16 + charge * 20 + burst * 26 + b * 5.5) * (layer === 0 ? 0.92 : 1.05);
+          const wave = Math.sin(timeSec * 14 - b * 1.1 + layer * 0.8) * 3.5;
+          const lift = -10 + b * 6 + layer * 2 + wave;
+          ctx.globalAlpha = (layer === 0 ? 0.56 : 0.76) - b * 0.14;
+          ctx.fillStyle = b === 0 ? '#fff5d6' : col;
+          ctx.beginPath();
+          ctx.moveTo(-facing * 1.2, layer * 1.4 + b * 1.2);
+          ctx.quadraticCurveTo(-facing * span * 0.55, lift - 4, -facing * span, lift + wave * 0.6);
+          ctx.quadraticCurveTo(-facing * span * 0.55, lift + 4, -facing * 1.2, layer * 1.4 + 2.8 + b * 1.2);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      // Starlight 4-point sparkles ascending inside pillar
+      for (let i = 0; i < 12; i++) {
+        const life = (timeSec * (2.2 + charge * 2.0) + i / 12) % 1;
+        const sx = Math.sin(i * 4.1 + timeSec * 5) * (pillarW * 0.55);
+        const sy = 10 - life * pillarH * 0.75;
+        ctx.globalAlpha = (1 - life) * 0.95;
+        fillPixel(ctx, sx, sy, '#ffffff');
+        fillPixel(ctx, sx - 1, sy, col);
+        fillPixel(ctx, sx + 1, sy, col);
+      }
     }
 
     ctx.restore();
@@ -964,21 +1645,21 @@ export class OverlayRenderer {
     if (n < 2) return;
 
     const stageMeta = EVOLUTION_STAGES[stage];
-    const brightEdge = stage === 3 ? '#ff4250' : '#e31c25';
-    const coreCrimson = stage === 3 ? '#e61c2b' : '#ba121b';
-    const shadowFold = stage === 3 ? '#8f0a16' : '#780910';
+    const brightEdge = stage === 10 ? '#ff3352' : stage === 3 ? '#ff4250' : '#e31c25';
+    const coreCrimson = stage === 10 ? '#ff1439' : stage === 3 ? '#e61c2b' : '#ba121b';
+    const shadowFold = stage === 3 || stage === 10 ? '#8f0a16' : '#780910';
     const stageRim = stage > 0 ? stageMeta.secondaryColor : null;
 
-    // Stage 3 (Crimson Overdrive): incandescent red scarf outer glow
-    if (stage === 3) {
+    // Stage 3 & Stage 10: incandescent scarf outer glow (gold-trimmed at Scarlet Zenith)
+    if (stage === 3 || stage === 10) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.42 + 0.14 * Math.sin(timeSec * 20);
+      ctx.globalAlpha = (stage === 10 ? 0.56 : 0.42) + 0.14 * Math.sin(timeSec * 20);
       for (let i = 0; i < n - 1; i++) {
         const a = nodes[i];
         const b = nodes[i + 1];
-        drawPixelLine(ctx, a.x, a.y - 1, b.x, b.y - 1, 2, '#ff2436');
-        drawPixelLine(ctx, a.x, a.y + 1, b.x, b.y + 1, 1, '#ff5c6a');
+        drawPixelLine(ctx, a.x, a.y - 1, b.x, b.y - 1, 2, stage === 10 ? '#ff1439' : '#ff2436');
+        drawPixelLine(ctx, a.x, a.y + 1, b.x, b.y + 1, 1, stage === 10 ? '#fff5d6' : '#ff5c6a');
       }
       ctx.restore();
     }
@@ -1258,39 +1939,78 @@ export class OverlayRenderer {
         ctx.stroke();
       }
     } else {
-      // Colossal Charged Energy Beam Wave
+      // Colossal DBZ Charged Energy Beam Wave (Kamehameha / Final Flash)
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+
+      // Outer ki aura halo
       ctx.strokeStyle = beam.color;
       ctx.globalAlpha = beam.alpha * 0.28;
-      ctx.lineWidth = w * 2.4;
+      ctx.lineWidth = w * 2.8;
       ctx.beginPath();
       ctx.moveTo(beam.x0, beam.y0);
       ctx.lineTo(beam.x1, beam.y1);
       ctx.stroke();
 
-      ctx.globalAlpha = beam.alpha * 0.72;
-      ctx.lineWidth = w * 1.25;
+      // Main mid-glow plasma column
+      ctx.globalAlpha = beam.alpha * 0.78;
+      ctx.lineWidth = w * 1.4;
       ctx.beginPath();
       ctx.moveTo(beam.x0, beam.y0);
       ctx.lineTo(beam.x1, beam.y1);
       ctx.stroke();
 
+      // Blinding white-hot core
       ctx.strokeStyle = beam.coreColor ?? '#ffffff';
       ctx.globalAlpha = beam.alpha;
-      ctx.lineWidth = w * 0.56;
+      ctx.lineWidth = w * 0.62;
       ctx.beginPath();
       ctx.moveTo(beam.x0, beam.y0);
       ctx.lineTo(beam.x1, beam.y1);
       ctx.stroke();
 
-      // Origin energy sphere flare
-      const flare = ctx.createRadialGradient(beam.x0, beam.y0, 0.5, beam.x0, beam.y0, w * 1.9);
+      // Twin spiraling DBZ ki helix ribbons along the shaft
+      const segs = Math.max(12, Math.min(48, Math.floor(len / 9)));
+      for (const phase of [0, Math.PI]) {
+        ctx.strokeStyle = phase === 0 ? '#ffffff' : beam.color;
+        ctx.globalAlpha = beam.alpha * 0.85;
+        ctx.lineWidth = Math.max(1.2, w * 0.22);
+        ctx.beginPath();
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const amp = w * 0.92 * Math.sin(t * 20 - timeSec * 36 + phase);
+          const px = beam.x0 + dx * t + nx * amp;
+          const py = beam.y0 + dy * t + ny * amp;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+
+      // Shock rings pulsing down the beam barrel
+      for (let rIdx = 0; rIdx < 3; rIdx++) {
+        const rt = ((timeSec * 3.8 + rIdx * 0.33) % 1) * 0.72;
+        const rx = beam.x0 + dx * rt;
+        const ry = beam.y0 + dy * rt;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = beam.alpha * (1 - rt) * 0.85;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry, w * 0.45, w * 1.25, Math.atan2(dy, dx), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Colossal origin ki sphere flare
+      const flare = ctx.createRadialGradient(beam.x0, beam.y0, 0.5, beam.x0, beam.y0, w * 2.4);
       flare.addColorStop(0, '#ffffff');
-      flare.addColorStop(0.4, beam.color);
+      flare.addColorStop(0.38, beam.color);
       flare.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = beam.alpha;
       ctx.fillStyle = flare;
       ctx.beginPath();
-      ctx.arc(beam.x0, beam.y0, w * 1.9, 0, Math.PI * 2);
+      ctx.arc(beam.x0, beam.y0, w * 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1681,6 +2401,244 @@ export class OverlayRenderer {
       ctx.stroke();
     }
 
+    ctx.restore();
+  }
+
+  private drawFriezaSupernovaVFX(
+    ctx: CanvasRenderingContext2D,
+    orb: NonNullable<OverlayVFX['friezaOrbs']>[number],
+    timeSec: number
+  ): void {
+    const pulse = 0.95 + 0.08 * Math.sin(timeSec * 22);
+    const r = orb.radius * pulse;
+    ctx.save();
+    ctx.translate(orb.x, orb.y);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Deep crimson-orange solar corona
+    const grad = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.85);
+    grad.addColorStop(0, '#fff7cc');
+    grad.addColorStop(0.28, '#ffaa1d');
+    grad.addColorStop(0.62, 'rgba(255, 48, 12, 0.85)');
+    grad.addColorStop(1, 'rgba(180, 10, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Jagged solar prominence flare spikes
+    ctx.strokeStyle = '#ff6d1f';
+    ctx.lineWidth = Math.max(1.2, r * 0.09);
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2 + timeSec * 2.4;
+      const len = r * (1.15 + 0.32 * Math.sin(timeSec * 14 + k * 2.1));
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r * 0.7, Math.sin(a) * r * 0.7);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      ctx.stroke();
+    }
+
+    // Swirling dark-crimson Death Ball plasma veins inside the sphere
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = 'rgba(72, 6, 14, 0.75)';
+    ctx.lineWidth = Math.max(1.2, r * 0.08);
+    for (let v = 0; v < 3; v++) {
+      const a0 = timeSec * 3.1 + (v * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (0.45 + v * 0.16), a0, a0 + 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawKiBlastVFX(
+    ctx: CanvasRenderingContext2D,
+    kb: NonNullable<OverlayVFX['kiBlasts']>[number]
+  ): void {
+    const spd = Math.hypot(kb.vx, kb.vy) || 1;
+    const angle = Math.atan2(kb.vy / spd, kb.vx / spd);
+    const r = kb.radius;
+
+    ctx.save();
+    ctx.translate(kb.x, kb.y);
+    ctx.rotate(angle);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Golden ki comet tail
+    const tailGrad = ctx.createLinearGradient(r * 0.8, 0, -r * 6.5, 0);
+    tailGrad.addColorStop(0, 'rgba(255, 255, 235, 0.98)');
+    tailGrad.addColorStop(0.28, 'rgba(255, 215, 64, 0.85)');
+    tailGrad.addColorStop(1, 'rgba(255, 160, 20, 0)');
+    ctx.fillStyle = tailGrad;
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.quadraticCurveTo(0, -r * 0.9, -r * 6.5, 0);
+    ctx.quadraticCurveTo(0, r * 0.9, r, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bright glowing ki sphere head
+    const headGrad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, r * 1.6);
+    headGrad.addColorStop(0, '#ffffff');
+    headGrad.addColorStop(0.45, kb.color);
+    headGrad.addColorStop(1, 'rgba(255, 190, 40, 0)');
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawDiscVFX(
+    ctx: CanvasRenderingContext2D,
+    disc: NonNullable<OverlayVFX['discs']>[number],
+    timeSec: number
+  ): void {
+    const r = disc.radius;
+    ctx.save();
+    ctx.translate(disc.x, disc.y);
+    ctx.globalCompositeOperation = 'lighter';
+
+    const grad = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 1.45);
+    grad.addColorStop(0, 'rgba(255, 255, 225, 0.98)');
+    grad.addColorStop(0.55, 'rgba(255, 224, 56, 0.85)');
+    grad.addColorStop(1, 'rgba(255, 180, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.45, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spinning saw-tooth ki edge
+    const spin = timeSec * 28;
+    ctx.strokeStyle = '#fffce0';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + spin;
+      const tooth = i % 2 === 0 ? 1.08 : 0.92;
+      const px = Math.cos(a) * r * tooth;
+      const py = Math.sin(a) * r * 0.28 * tooth;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawMeteorVFX(
+    ctx: CanvasRenderingContext2D,
+    meteor: NonNullable<OverlayVFX['meteors']>[number],
+    timeSec: number
+  ): void {
+    const speed = Math.hypot(meteor.vx, meteor.vy) || 1;
+    const dx = meteor.vx / speed;
+    const dy = meteor.vy / speed;
+    const angle = Math.atan2(dy, dx);
+    const r = meteor.radius;
+    const tailLen = r * 11;
+
+    ctx.save();
+    ctx.translate(meteor.x, meteor.y);
+    ctx.rotate(angle);
+
+    // 1. Long tapered atmospheric entry plasma & smoke wake
+    ctx.globalCompositeOperation = 'lighter';
+    const tailGrad = ctx.createLinearGradient(r * 0.8, 0, -tailLen, 0);
+    tailGrad.addColorStop(0, 'rgba(255, 250, 210, 0.95)');
+    tailGrad.addColorStop(0.18, 'rgba(255, 136, 30, 0.82)');
+    tailGrad.addColorStop(0.55, 'rgba(220, 48, 12, 0.35)');
+    tailGrad.addColorStop(1, 'rgba(120, 20, 10, 0)');
+    ctx.fillStyle = tailGrad;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.95, 0);
+    ctx.quadraticCurveTo(0, -r * 1.55, -tailLen, -r * 0.35);
+    ctx.lineTo(-tailLen, r * 0.35);
+    ctx.quadraticCurveTo(0, r * 1.55, r * 0.95, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. White-hot bow shock crescent at the leading nose
+    ctx.strokeStyle = '#fff9d6';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.15, -Math.PI * 0.45, Math.PI * 0.45);
+    ctx.stroke();
+
+    // 3. Craggy molten asteroid boulder core
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#2d1c18';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const crag = r * (0.82 + 0.22 * Math.sin(i * 2.7 + meteor.age * 3));
+      const px = Math.cos(a) * crag;
+      const py = Math.sin(a) * crag;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // 4. Glowing magma fissures & leading heat rim
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = '#ff6a1a';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.4, -r * 0.3);
+    ctx.lineTo(r * 0.5, r * 0.1);
+    ctx.moveTo(-r * 0.2, r * 0.4);
+    ctx.lineTo(r * 0.4, -r * 0.25);
+    ctx.stroke();
+
+    // 5. Trailing incandescent sparks
+    for (let k = 0; k < 5; k++) {
+      const t = ((timeSec * 8 + k * 0.23) % 1);
+      const sx = -r * (1.2 + t * 8.5);
+      const sy = Math.sin(k * 4.1 + timeSec * 14) * r * (0.5 + t * 0.9);
+      ctx.fillStyle = k % 2 === 0 ? '#ffd56b' : '#ff6f24';
+      ctx.globalAlpha = 1 - t;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+    ctx.restore();
+  }
+
+  private drawPortalVFX(
+    ctx: CanvasRenderingContext2D,
+    portal: NonNullable<OverlayVFX['portals']>[number],
+    timeSec: number
+  ): void {
+    const r = portal.radius * (0.94 + 0.06 * Math.sin(timeSec * 10));
+    ctx.save();
+    ctx.translate(portal.x, portal.y);
+
+    const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 1.4);
+    grad.addColorStop(0, portal.coreColor);
+    grad.addColorStop(0.45, portal.color);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.78, r * 1.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.95;
+    ctx.strokeStyle = portal.color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.62, r * 1.15, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Electric rotating arcs around the portal rim
+    ctx.strokeStyle = portal.coreColor;
+    ctx.lineWidth = 1.1;
+    for (let k = 0; k < 3; k++) {
+      const a0 = timeSec * 5.2 + (k * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.7, r * 1.24, 0, a0, a0 + 0.85);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

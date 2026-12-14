@@ -284,7 +284,7 @@ describe('PlayerController & PowerSystem', () => {
     expect(player.state.powerOutput).toBe(100);
   });
 
-  it('handles evolution stage ascend/descend bounds across all 7 stages (0 -> 6 -> 0) and mastery gating', () => {
+  it('handles evolution stage ascend/descend bounds across all 11 stages (0 -> 10 -> 0) and mastery gating', () => {
     const player = new PlayerController(0, 0);
     expect(player.state.evolutionStage).toBe(0);
 
@@ -298,16 +298,16 @@ describe('PlayerController & PowerSystem', () => {
     expect(player.state.evolutionStage).toBe(1);
     expect(player.ascendStage(false)).toBe(false);
 
-    // Sandbox unlock allows ascending all the way from 1 -> 6 and stops at 6
-    for (let expected = 2; expected <= 6; expected++) {
+    // Sandbox unlock allows ascending all the way from 1 -> 10 and stops at 10
+    for (let expected = 2; expected <= 10; expected++) {
       expect(player.ascendStage(true)).toBe(true);
       expect(player.state.evolutionStage).toBe(expected);
     }
     expect(player.ascendStage(true)).toBe(false);
-    expect(player.state.evolutionStage).toBe(6);
+    expect(player.state.evolutionStage).toBe(10);
 
-    // Descend back from 6 -> 0 and clamp at 0
-    for (let expected = 5; expected >= 0; expected--) {
+    // Descend back from 10 -> 0 and clamp at 0
+    for (let expected = 9; expected >= 0; expected--) {
       expect(player.descendStage()).toBe(true);
       expect(player.state.evolutionStage).toBe(expected);
     }
@@ -329,7 +329,7 @@ describe('PlayerController & PowerSystem', () => {
     expect(player.state.grounded).toBe(true);
 
     // Verify all 14 powers exist in POWER_LIST and can be selected + updated without error
-    expect(POWER_LIST.length).toBe(14);
+    expect(POWER_LIST.length).toBe(43);
     for (const meta of POWER_LIST) {
       powers.selectPower(meta.id);
       input.mouseWorldX = player.state.x + 60;
@@ -704,5 +704,52 @@ describe('PlayerController & PowerSystem', () => {
     expect(player.state.vy).toBe(0);
     player.update(input, world, 1 / 60);
     expect(player.state.mastery).toBeGreaterThan(prevMastery);
+  });
+
+  it('spirit_bomb and frieza_supernova follow cursor direction and only explode on solid impact', () => {
+    const world = createFlatWorld(80);
+    const input = new InputManager('zqsd', undefined, false);
+    const player = new PlayerController(0, 20);
+    const powers = new PowerSystem();
+
+    for (const powerId of ['spirit_bomb', 'frieza_supernova'] as const) {
+      powers.selectPower(powerId);
+      // Aim at an open-air point well above ground (y = 80 is solid)
+      input.mouseWorldX = 45;
+      input.mouseWorldY = 0;
+      input.mouseLeft = true;
+      input.mouseLeftPressed = true;
+      for (let i = 0; i < 6; i++) {
+        powers.update(input, player, world, 1 / 60);
+        input.mouseLeftPressed = false;
+        input.endFrame();
+      }
+
+      // Release to launch past the open-air cursor
+      input.mouseLeft = false;
+      let explodedInAir = false;
+      for (let i = 0; i < 16; i++) {
+        const out = powers.update(input, player, world, 1 / 60);
+        input.endFrame();
+        if (out.commands.some((c) => c.type === 'shockwave')) {
+          explodedInAir = true;
+        }
+      }
+      expect(explodedInAir).toBe(false);
+
+      // Steer cursor downward into the ground and step until impact
+      input.mouseWorldX = 160;
+      input.mouseWorldY = 90;
+      let explodedOnImpact = false;
+      for (let i = 0; i < 180; i++) {
+        const out = powers.update(input, player, world, 1 / 60);
+        input.endFrame();
+        if (out.commands.some((c) => c.type === 'shockwave')) {
+          explodedOnImpact = true;
+          break;
+        }
+      }
+      expect(explodedOnImpact).toBe(true);
+    }
   });
 });

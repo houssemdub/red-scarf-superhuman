@@ -219,21 +219,25 @@ export class LoadingScreen {
       msg.centerCy !== this.centerCy ||
       msg.radius !== this.radius;
 
-    if (windowChanged || msg.loaded <= 1) {
+    const batch = msg.tiles && msg.tiles.length > 0 ? msg.tiles : [msg.tile];
+    if (windowChanged || msg.loaded <= batch.length) {
       this.tiles.clear();
       this.centerCx = msg.centerCx;
       this.centerCy = msg.centerCy;
       this.radius = msg.radius;
     }
 
-    const gx = msg.tile.cx - msg.centerCx + msg.radius;
-    const gy = msg.tile.cy - msg.centerCy + msg.radius;
+    const now = performance.now();
     const side = msg.radius * 2 + 1;
-    if (gx >= 0 && gy >= 0 && gx < side && gy < side) {
-      this.tiles.set(`${gx},${gy}`, {
-        color: msg.tile.color,
-        loadedAt: performance.now(),
-      });
+    for (const tile of batch) {
+      const gx = tile.cx - msg.centerCx + msg.radius;
+      const gy = tile.cy - msg.centerCy + msg.radius;
+      if (gx >= 0 && gy >= 0 && gx < side && gy < side) {
+        this.tiles.set(`${gx},${gy}`, {
+          color: tile.color,
+          loadedAt: now,
+        });
+      }
     }
 
     this.loadedCount = msg.loaded;

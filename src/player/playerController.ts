@@ -105,7 +105,7 @@ export interface PlayerState {
 const BASE_GRAVITY = 460;
 const MACH_THRESHOLD = 215;
 const MAX_STEP_UP = 4;
-const MAX_STAGE: EvolutionStage = 6;
+const MAX_STAGE: EvolutionStage = 10;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -290,7 +290,7 @@ export class PlayerController {
 
   public addMastery(amount: number): void {
     if (!Number.isFinite(amount) || amount <= 0) return;
-    const resonance = this.state.evolutionStage >= MAX_STAGE ? 1.5 : 1;
+    const resonance = this.state.evolutionStage >= 6 ? 1.5 : 1;
     this.state.mastery += amount * resonance;
     this.recomputeMaxUnlockedStage();
   }
@@ -343,7 +343,7 @@ export class PlayerController {
 
   /** Applies power recoil unless negated by Stage 6 (Ascended Luminescence) zero recoil. */
   public applyRecoil(dvx: number, dvy: number): void {
-    if (this.state.evolutionStage >= MAX_STAGE) return;
+    if (this.state.evolutionStage >= 6) return;
     this.applyImpulse(dvx, dvy);
   }
 
@@ -490,7 +490,12 @@ export class PlayerController {
     const samples = 5;
     for (let i = 0; i < samples; i++) {
       const sy = Math.floor(cy - this.state.halfHeight + (i / (samples - 1)) * (this.state.halfHeight * 2));
-      if (world.isLiquid(ix, sy)) count++;
+      if (
+        world.isLiquid(ix, sy) &&
+        (world.isLiquid(ix, sy + 1) || world.isLiquid(ix - 1, sy) || world.isLiquid(ix + 1, sy))
+      ) {
+        count++;
+      }
     }
     return { inLiquid: count > 0, depth: count / samples };
   }
@@ -647,7 +652,7 @@ export class PlayerController {
       });
     }
 
-    // 3b. Passive higher-stage evolution form perks (Stages IV, V, VI)
+    // 3b. Passive higher-stage evolution form perks (Stages IV .. X)
     if (s.evolutionStage === 4 && s.powerOutput >= 45) {
       // Solar Corona: gentle ambient warmth melts snow/ice around radiant hero
       commands.push({
@@ -669,6 +674,92 @@ export class PlayerController {
     } else if (s.evolutionStage === 6) {
       // Ascended Luminescence: instant mastery resonance
       this.addMastery(2.5 * safeDt);
+    } else if (s.evolutionStage === 7) {
+      // Tempest Sovereign: gale updraft + static matter agitation
+      this.addMastery(3.0 * safeDt);
+      if (s.powerOutput >= 40) {
+        const swirl = s.facing === 1 ? 1.4 : -1.4;
+        commands.push({
+          type: 'wind_brush',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(26 + powerNorm * 14),
+          vx: swirl + (s.vx * 0.015),
+          vy: -2.4 - powerNorm * 1.4,
+        });
+        commands.push({
+          type: 'pebble_lift',
+          x: s.x,
+          y: s.y + 2,
+          radius: Math.round(22 + powerNorm * 14),
+          strength: 0.2 + powerNorm * 0.25,
+        });
+      }
+    } else if (s.evolutionStage === 8) {
+      // Chronos Fracture: accelerated dash cadence + temporal zero-G pocket when surging
+      this.addMastery(3.4 * safeDt);
+      if (s.dashCooldown > 0) s.dashCooldown = Math.max(0, s.dashCooldown - safeDt * 1.4);
+      if (s.powerOutput >= 60) {
+        commands.push({
+          type: 'gravity_flip',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(20 + powerNorm * 14),
+          durationTicks: 8,
+        });
+      }
+    } else if (s.evolutionStage === 9) {
+      // Abyssal Nova: miniature accretion well + stellar core radiance
+      this.addMastery(3.8 * safeDt);
+      if (s.powerOutput >= 50) {
+        commands.push({
+          type: 'gravity_well',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(28 + powerNorm * 18),
+          strength: 0.42 + powerNorm * 0.35,
+          release: false,
+        });
+      }
+      if (s.auraActive && s.powerOutput >= 60) {
+        commands.push({
+          type: 'thermal_brush',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(16 + powerNorm * 10),
+          deltaTemp: 24 + powerNorm * 28,
+        });
+      }
+    } else if (s.evolutionStage === 10) {
+      // Scarlet Zenith: transcendent resonance, rapid dash cadence, air-parting wake, & luminous matter halo
+      this.addMastery(4.6 * safeDt);
+      if (s.dashCooldown > 0) s.dashCooldown = Math.max(0, s.dashCooldown - safeDt * 1.8);
+      if (s.powerOutput >= 45) {
+        commands.push({
+          type: 'pebble_lift',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(30 + powerNorm * 18),
+          strength: 0.35 + powerNorm * 0.35,
+        });
+        commands.push({
+          type: 'wind_brush',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(24 + powerNorm * 14),
+          vx: s.vx * 0.02,
+          vy: -1.8 + s.vy * 0.015,
+        });
+      }
+      if (s.auraActive && s.powerOutput >= 65) {
+        commands.push({
+          type: 'thermal_brush',
+          x: s.x,
+          y: s.y,
+          radius: Math.round(18 + powerNorm * 10),
+          deltaTemp: 22 + powerNorm * 26,
+        });
+      }
     }
 
     // 4. Timers & environmental sensing

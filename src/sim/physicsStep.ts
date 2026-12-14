@@ -2539,9 +2539,11 @@ export class PhysicsEngine {
         }
       }
 
-      if (hit || flare.age >= flare.maxAge) {
+      if (hit) {
         const blastR = Math.min(42, Math.max(10, flare.radius * 2.6 + flare.power * 3 + flare.stage * 2));
         this.explodeAt(cx, cy, blastR, true, flare.stage);
+        flare.active = false;
+      } else if (flare.age >= 360) {
         flare.active = false;
       }
     }

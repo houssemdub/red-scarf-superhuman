@@ -317,18 +317,20 @@ describe('World Generator (worldGen)', () => {
       expect(grid.getMat(0, campY - 4)).toBe(Mat.FIRE);
       expect(grid.getMat(0, campY - 1)).toBe(Mat.HARDWOOD);
 
-      // Cozy A-frame tent canvas (Mat.TENT_CLOTH) around wx = +10..+24
-      let tentClothCount = 0;
-      for (let wy = campY - 12; wy <= campY - 1; wy++) {
-        for (let wx = 10; wx <= 24; wx++) {
-          if (grid.getMat(wx, wy) === Mat.TENT_CLOTH) tentClothCount++;
+      // Grand player-scaled two-story log cabin + porch (wx = +6..+69) + wooden bench (wx = -15..-7)
+      let woodCount = 0;
+      for (let wy = campY - 44; wy <= campY - 1; wy++) {
+        for (let wx = 6; wx <= 69; wx++) {
+          const m = grid.getMat(wx, wy);
+          if (m === Mat.HARDWOOD || m === Mat.SOFTWOOD) woodCount++;
         }
       }
-      expect(tentClothCount).toBeGreaterThanOrEqual(20);
-      expect(grid.getMat(17, campY - 11)).toBe(Mat.TENT_CLOTH);
-      expect(grid.getMat(10, campY - 1)).toBe(Mat.HARDWOOD);
-      expect(grid.getMat(24, campY - 1)).toBe(Mat.HARDWOOD);
-      expect(grid.getMat(17, campY - 2)).toBe(Mat.SOFTWOOD);
+      expect(woodCount).toBeGreaterThanOrEqual(40);
+      expect(grid.getMat(41, campY - 44)).toBe(Mat.HARDWOOD);
+      expect(grid.getMat(33, campY - 16)).toBe(Mat.GOLD);
+      expect(grid.getMat(58, campY - 40)).toBe(Mat.BASALT);
+      expect(grid.getMat(41, campY - 39)).toBe(Mat.TENT_CLOTH);
+      expect(grid.getMat(-10, campY - 2)).toBe(Mat.SOFTWOOD);
 
       // Open clear Mat.AIR headroom directly above campfire (wx = -4..+4, wy = campY - 20 .. campY - 7)
       for (let wy = campY - 20; wy <= campY - 7; wy++) {

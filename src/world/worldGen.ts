@@ -177,12 +177,12 @@ function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): nu
 function computeSurfaceYFromContext(ctx: SeedContext, wx: number, w: SurfaceWeights): number {
   const raw = computeRawSurfaceY(ctx, wx, w);
 
-  // Smoothly flatten the Spawn Campsite Glade (|wx| <= 34), completely flat across wx = -16..+26
-  if (wx >= -34 && wx <= 34) {
-    if (wx >= -16 && wx <= 26) {
+  // Smoothly flatten the Spawn Homestead Glade (wx = -52..+88), completely flat across wx = -26..+72
+  if (wx >= -52 && wx <= 88) {
+    if (wx >= -26 && wx <= 72) {
       return ctx.spawnCampY;
     }
-    const flatT = wx < -16 ? smoothstep(-34, -16, wx) : 1 - smoothstep(26, 34, wx);
+    const flatT = wx < -26 ? smoothstep(-52, -26, wx) : 1 - smoothstep(72, 88, wx);
     return Math.round(raw + (ctx.spawnCampY - raw) * flatT);
   }
 
@@ -282,13 +282,19 @@ const BIOME_COARSE_SIZE = CHUNK_SIZE / BIOME_COARSE_STEP + 1; // 17
 const BIOME_COARSE = new Float32Array(BIOME_COARSE_SIZE * BIOME_COARSE_SIZE);
 
 function caveCarveValue(ctx: SeedContext, wx: number, wy: number): number {
+  // Subtle domain warp so tunnels bend, pinch, and widen like natural karst/lava tubes
+  const warpX = ctx.caveA.noise2D(wx * 0.0045 + 13.1, wy * 0.0045 - 7.4) * 28;
+  const warpY = ctx.caveB.noise2D(wx * 0.0045 - 21.7, wy * 0.0045 + 15.9) * 22;
+  const x = wx + warpX;
+  const y = wy + warpY;
+
   // Interconnected ridged worm tunnels blended with grand macro cavern chambers
-  const w1 = ctx.caveA.ridged(wx * 0.0115, wy * 0.0135, 2);
-  const w2 = ctx.caveB.ridged(wx * 0.0085 + 31.7, wy * 0.0105 - 19.3, 2);
+  const w1 = ctx.caveA.ridged(x * 0.0115, y * 0.0135, 2);
+  const w2 = ctx.caveB.ridged(x * 0.0085 + 31.7, y * 0.0105 - 19.3, 2);
   const worms = (w1 > w2 ? w1 : w2) + w1 * w2 * 0.14;
 
   // Macro vaulted chamber field (stretched slightly horizontally for exploreable caverns)
-  const chamberRaw = ctx.caveB.noise2D(wx * 0.0044 - 17.5, wy * 0.0072 + 11.2);
+  const chamberRaw = ctx.caveB.noise2D(x * 0.0044 - 17.5, y * 0.0072 + 11.2);
   if (chamberRaw <= 0.36) return worms;
   const chamber = smoothstep(0.36, 0.82, chamberRaw) * 0.94;
   return (worms > chamber ? worms : chamber) + worms * chamber * 0.08;
@@ -367,10 +373,10 @@ function sampleCaveBiomeCached(lx: number, ly: number): 'caverns' | 'moss_grotto
 
 function caveThresholdAt(wy: number, surfY: number): number {
   const depthBelowSurf = wy - surfY;
-  if (depthBelowSurf < 36) return 10; // Keep immediate topsoil intact
+  if (depthBelowSurf < 56) return 10; // Keep shallow ground & mountains solid (no sky-blue pinholes)
   if (wy < Y_CAVES_START) {
     // Taper cave entrances smoothly into the subterranean zone
-    const t = smoothstep(36, Math.max(80, Y_CAVES_START - surfY), depthBelowSurf);
+    const t = smoothstep(56, Math.max(120, Y_CAVES_START - surfY), depthBelowSurf);
     return 0.96 - t * 0.15;
   }
   if (wy >= Y_DEEP_CORE) return 0.92;
@@ -520,6 +526,32 @@ function stampCell(
   cells[idx] = makeCell(mat, wx, wy, tempOverride);
 }
 
+function stampTreeRoots(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  trunkW: number,
+  woodMat: Mat,
+  treeHash: number
+): void {
+  const rootCount = 3;
+  for (let r = 0; r < rootCount; r++) {
+    const dir = r === 0 ? -1 : r === 1 ? 1 : ((treeHash & 1) === 0 ? -1 : 1);
+    const depth = 6 + ((hashInt(r, treeHash ^ 0x9007) & 7));
+    let rx = tx + Math.floor(trunkW * 0.5) + dir * (r === 2 ? 0 : 1);
+    for (let dy = 0; dy < depth; dy++) {
+      const wy = surfY + dy;
+      stampCell(cells, x0, y0, rx, wy, woodMat);
+      if (dy < 4) stampCell(cells, x0, y0, rx + dir, wy, woodMat);
+      if ((hash2D(rx, wy, treeHash ^ 0x411) & 3) === 0) {
+        rx += dir;
+      }
+    }
+  }
+}
+
 function stampOakTree(
   cells: Uint32Array,
   x0: number,
@@ -534,27 +566,32 @@ function stampOakTree(
   treeHash: number
 ): void {
   const trunkLeft = tx - (trunkW >> 1);
+  const leanDir = (treeHash & 1) === 0 ? 1 : -1;
+  const leanAmt = ((treeHash >>> 4) % 3); // 0..2px organic sway
 
-  // Flared root base & sturdy trunk
+  // Flared root base & gently swaying sturdy trunk
   for (let dy = -2; dy < height; dy++) {
     const wy = surfY - 1 - dy;
     let flare = 0;
     if (dy <= 0) flare = 2;
     else if (dy <= 3) flare = 1;
+    const sway = dy > 6 ? Math.round(((dy - 6) / Math.max(1, height - 6)) * leanAmt * leanDir) : 0;
     for (let dx = -flare; dx < trunkW + flare; dx++) {
-      stampCell(cells, x0, y0, trunkLeft + dx, wy, woodMat);
+      stampCell(cells, x0, y0, trunkLeft + dx + sway, wy, woodMat);
     }
   }
+  stampTreeRoots(cells, x0, y0, tx, surfY, trunkW, woodMat, treeHash);
 
   // Upper structural boughs branching into the canopy
+  const topX = tx + (leanAmt * leanDir);
   const topY = surfY - height;
   const branchSpan = Math.round(canopyR * 0.52);
   for (let b = 0; b <= branchSpan; b++) {
     const by = topY + Math.round(canopyR * 0.35) - Math.round(b * 0.55);
-    stampCell(cells, x0, y0, tx - b, by, woodMat);
-    stampCell(cells, x0, y0, tx - b, by + 1, woodMat);
-    stampCell(cells, x0, y0, tx + b, by, woodMat);
-    stampCell(cells, x0, y0, tx + b, by + 1, woodMat);
+    stampCell(cells, x0, y0, topX - b, by, woodMat);
+    stampCell(cells, x0, y0, topX - b, by + 1, woodMat);
+    stampCell(cells, x0, y0, topX + b, by, woodMat);
+    stampCell(cells, x0, y0, topX + b, by + 1, woodMat);
   }
 
   // Lush multi-lobed leaf canopy
@@ -593,6 +630,88 @@ function stampOakTree(
         if (wy >= surfY - 2) break;
         stampCell(cells, x0, y0, tx + dx, wy, Mat.VINE, undefined, true);
       }
+    }
+  }
+}
+
+function stampBirchTree(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  const lean = (treeHash & 1) === 0 ? 1 : -1;
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const sway = dy > 8 ? Math.round(((dy - 8) / Math.max(1, height - 8)) * 2 * lean) : 0;
+    const mat = (dy & 3) === 1 ? Mat.QUARTZ : Mat.SOFTWOOD;
+    stampCell(cells, x0, y0, tx + sway, wy, mat);
+    stampCell(cells, x0, y0, tx + 1 + sway, wy, (dy & 3) === 2 ? Mat.QUARTZ : Mat.SOFTWOOD);
+  }
+  stampTreeRoots(cells, x0, y0, tx, surfY, 2, Mat.SOFTWOOD, treeHash);
+
+  const topX = tx + 2 * lean;
+  const topY = surfY - height;
+  const clusters: Array<[number, number, number]> = [
+    [0, -2, 7],
+    [-5, 2, 6],
+    [5, 1, 6],
+    [0, 4, 6],
+  ];
+  for (const [ox, oy, r] of clusters) {
+    const r2 = r * r;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const d2 = dx * dx + dy * dy * 1.18;
+        if (d2 > r2) continue;
+        if (d2 > r2 * 0.72 && (hash2D(topX + ox + dx, topY + oy + dy, treeHash) & 3) === 0) continue;
+        const leafMat = (hash2D(topX + ox + dx, topY + oy + dy, treeHash ^ 0x511) & 15) === 0 ? Mat.WILDFLOWER : Mat.LEAVES;
+        stampCell(cells, x0, y0, topX + ox + dx, topY + oy + dy, leafMat, undefined, true);
+      }
+    }
+  }
+}
+
+function stampWeepingWillow(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  const lean = (treeHash & 1) === 0 ? 1 : -1;
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const sway = Math.round(Math.sin((dy / Math.max(1, height)) * Math.PI * 0.7) * 3 * lean);
+    const w = dy <= 3 ? 4 : 3;
+    for (let dx = -1; dx < w - 1; dx++) {
+      stampCell(cells, x0, y0, tx + dx + sway, wy, Mat.SOFTWOOD);
+    }
+  }
+  stampTreeRoots(cells, x0, y0, tx, surfY, 3, Mat.SOFTWOOD, treeHash);
+
+  const topX = tx + 2 * lean;
+  const topY = surfY - height;
+  const canopyR = 13;
+  for (let dy = -8; dy <= 5; dy++) {
+    for (let dx = -canopyR; dx <= canopyR; dx++) {
+      const d2 = (dx * dx) / (canopyR * canopyR) + (dy * dy) / 64;
+      if (d2 > 1) continue;
+      if (d2 > 0.78 && (hash2D(topX + dx, topY + dy, treeHash) & 3) === 0) continue;
+      stampCell(cells, x0, y0, topX + dx, topY + dy, Mat.LEAVES, undefined, true);
+    }
+  }
+  // Long drooping willow curtains
+  for (let dx = -canopyR + 1; dx <= canopyR - 1; dx += 2) {
+    const vh = hashInt(topX + dx, treeHash ^ 0x811);
+    const len = 7 + (vh % 10);
+    for (let k = 1; k <= len; k++) {
+      stampCell(cells, x0, y0, topX + dx, topY + 4 + k, (k & 1) === 0 ? Mat.VINE : Mat.LEAVES, undefined, true);
     }
   }
 }
@@ -859,56 +978,147 @@ function stampSpawnCampsite(
   }
   stampCell(cells, x0, y0, 0, campY - 3, Mat.EMBER, 420);
 
-  // 2. Cozy Pixel-Art A-Frame Tent (wx = +10..+24, at campY)
-  // Clear tent envelope first so interior is hollow open air
-  for (let wy = campY - 14; wy <= campY - 1; wy++) {
-    for (let wx = 9; wx <= 25; wx++) {
+  // Cozy wooden bench beside the campfire (wx = -15..-7) facing the fire
+  for (let wy = campY - 7; wy <= campY - 1; wy++) {
+    for (let wx = -22; wx <= -6; wx++) {
+      stampCell(cells, x0, y0, wx, wy, Mat.AIR, 20);
+    }
+  }
+  for (let wx = -15; wx <= -7; wx++) {
+    stampCell(cells, x0, y0, wx, campY, Mat.GRASS, 20);
+    stampCell(cells, x0, y0, wx, campY - 2, Mat.SOFTWOOD, 22);
+    stampCell(cells, x0, y0, wx, campY - 3, Mat.HARDWOOD, 22);
+  }
+  stampCell(cells, x0, y0, -14, campY - 1, Mat.HARDWOOD, 22);
+  stampCell(cells, x0, y0, -8, campY - 1, Mat.HARDWOOD, 22);
+  for (let wy = campY - 6; wy <= campY - 4; wy++) {
+    stampCell(cells, x0, y0, -15, wy, Mat.SOFTWOOD, 22);
+    stampCell(cells, x0, y0, -14, wy, Mat.HARDWOOD, 22);
+  }
+  stampCell(cells, x0, y0, -7, campY - 4, Mat.SOFTWOOD, 22); // Front armrest
+
+  // Stacked firewood pile beside the bench (wx = -19..-16)
+  for (let wx = -19; wx <= -16; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 1, (wx & 1) === 0 ? Mat.HARDWOOD : Mat.SOFTWOOD, 20);
+  }
+  for (let wx = -18; wx <= -17; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 2, Mat.HARDWOOD, 20);
+  }
+
+  // Warm golden lantern post at the left edge of the clearing (wx = -21)
+  for (let wy = campY - 10; wy <= campY - 1; wy++) {
+    stampCell(cells, x0, y0, -21, wy, Mat.HARDWOOD, 20);
+  }
+  stampCell(cells, x0, y0, -20, campY - 10, Mat.HARDWOOD, 20);
+  stampCell(cells, x0, y0, -19, campY - 10, Mat.HARDWOOD, 20);
+  stampCell(cells, x0, y0, -19, campY - 9, Mat.GOLD, 25);
+  stampCell(cells, x0, y0, -19, campY - 8, Mat.GOLD, 25);
+
+  // 2. Grand Player-Scaled Two-Story Log Cabin & Covered Porch (wx = +6..+69, at campY)
+  // Clear cabin envelope first
+  for (let wy = campY - 48; wy <= campY - 1; wy++) {
+    for (let wx = 5; wx <= 70; wx++) {
       stampCell(cells, x0, y0, wx, wy, Mat.AIR, 20);
     }
   }
 
-  // Flat grass/dirt floor under the tent (wx = +10..+24, wy = campY)
-  for (let wx = 10; wx <= 24; wx++) {
-    const floorMat = wx === 10 || wx === 24 ? Mat.GRASS : Mat.TOPSOIL;
-    stampCell(cells, x0, y0, wx, campY, floorMat, 20);
-    stampCell(cells, x0, y0, wx, campY + 1, Mat.TOPSOIL, 20);
-  }
-
-  // Vertical center ridge pole (Mat.SOFTWOOD) at wx = +17, wy = campY - 1 .. campY - 11
-  for (let wy = campY - 11; wy <= campY - 1; wy++) {
-    stampCell(cells, x0, y0, 17, wy, Mat.SOFTWOOD, 20);
-  }
-
-  // Pitched triangular A-frame crimson canvas roof (Mat.TENT_CLOTH), 2px thick diagonal walls
-  // Sloping cleanly from (10, campY - 1) up to peak (17, campY - 11) and down to (24, campY - 1)
-  for (let dx = -7; dx <= 7; dx++) {
-    const wx = 17 + dx;
-    const adx = Math.abs(dx);
-    const outerDy = TENT_ROOF_DY[adx];
-    if (adx === 0) {
-      // Peak crimson canvas cap directly over ridge pole
-      stampCell(cells, x0, y0, wx, campY - outerDy, Mat.TENT_CLOTH, 20);
-      stampCell(cells, x0, y0, wx, campY - outerDy - 1, Mat.TENT_CLOTH, 20);
-    } else if (adx < 7) {
-      stampCell(cells, x0, y0, wx, campY - outerDy, Mat.TENT_CLOTH, 20);
-      stampCell(cells, x0, y0, wx, campY - outerDy + 1, Mat.TENT_CLOTH, 20);
-    } else {
-      // Base eaves at wx = 10 & wx = 24 right above the timber stakes
-      stampCell(cells, x0, y0, wx, campY - 2, Mat.TENT_CLOTH, 20);
+  // Stone foundation & porch deck (wx = +6..+69)
+  for (let wx = 6; wx <= 69; wx++) {
+    stampCell(cells, x0, y0, wx, campY + 1, Mat.GRANITE, 20);
+    stampCell(cells, x0, y0, wx, campY, wx === 6 || wx === 16 || wx === 67 || wx === 69 ? Mat.BASALT : Mat.GRANITE, 20);
+    if (wx >= 7 && wx <= 67) {
+      stampCell(cells, x0, y0, wx, campY - 1, Mat.HARDWOOD, 20);
     }
   }
 
-  // Close rear right flap (wx = 23) while keeping campfire-facing left entrance (wx = 11..13) an arched doorway
-  stampCell(cells, x0, y0, 23, campY - 2, Mat.TENT_CLOTH, 20);
-  stampCell(cells, x0, y0, 23, campY - 1, Mat.TENT_CLOTH, 20);
+  // Covered front porch (wx = 6..16): open air with sturdy porch post & warm golden lantern
+  for (let wy = campY - 23; wy <= campY - 2; wy++) {
+    stampCell(cells, x0, y0, 8, wy, Mat.HARDWOOD, 20);
+    stampCell(cells, x0, y0, 9, wy, Mat.HARDWOOD, 20);
+  }
+  for (let wx = 6; wx <= 16; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 24, Mat.SOFTWOOD, 20);
+    stampCell(cells, x0, y0, wx, campY - 25, Mat.HARDWOOD, 20);
+  }
+  stampCell(cells, x0, y0, 12, campY - 23, Mat.HARDWOOD, 20);
+  stampCell(cells, x0, y0, 12, campY - 22, Mat.GOLD, 25);
+  stampCell(cells, x0, y0, 12, campY - 21, Mat.GOLD, 25);
 
-  // Timber base stakes (Mat.HARDWOOD) at wx = +10 and wx = +24 (wy = campY - 1)
-  stampCell(cells, x0, y0, 10, campY - 1, Mat.HARDWOOD, 20);
-  stampCell(cells, x0, y0, 24, campY - 1, Mat.HARDWOOD, 20);
+  // Solid warm log-cabin facade (wx = 16..67, wy = campY - 25 .. campY - 2)
+  for (let wy = campY - 25; wy <= campY - 2; wy++) {
+    const logMat = (wy & 1) === 0 ? Mat.HARDWOOD : Mat.SOFTWOOD;
+    for (let wx = 16; wx <= 67; wx++) {
+      const isCorner = wx === 16 || wx === 67;
+      stampCell(cells, x0, y0, wx, wy, isCorner ? Mat.HARDWOOD : logMat, 20);
+    }
+  }
 
-  // Small warm glowing lantern (Mat.EMBER / Mat.QUARTZ at 120°C) hanging at (13, campY - 5) by the tent entrance
-  stampCell(cells, x0, y0, 13, campY - 5, Mat.EMBER, 120);
-  stampCell(cells, x0, y0, 13, campY - 4, Mat.QUARTZ, 120);
+  // Tall player-scaled wooden front door with brass/gold handle (wx = 20..26, wy = campY - 17 .. campY - 2)
+  for (let wy = campY - 17; wy <= campY - 2; wy++) {
+    for (let wx = 20; wx <= 26; wx++) {
+      const isFrame = wx === 20 || wx === 26 || wy === campY - 17;
+      stampCell(cells, x0, y0, wx, wy, isFrame ? Mat.HARDWOOD : Mat.SOFTWOOD, 20);
+    }
+  }
+  stampCell(cells, x0, y0, 25, campY - 9, Mat.GOLD, 20);
+
+  // Two large warm glowing 4-pane ground-floor windows (wx = 31..39 and wx = 49..57, wy = campY - 18 .. campY - 10)
+  for (const winX of [31, 49]) {
+    for (let wy = campY - 18; wy <= campY - 10; wy++) {
+      for (let wx = winX; wx <= winX + 8; wx++) {
+        const isFrame = wx === winX || wx === winX + 8 || wy === campY - 18 || wy === campY - 10;
+        const isMullion = wx === winX + 4 || wy === campY - 14;
+        stampCell(cells, x0, y0, wx, wy, isFrame || isMullion ? Mat.HARDWOOD : Mat.GOLD, 25);
+      }
+    }
+  }
+
+  // Fill gable triangle under pitched roof with warm timber (peak at wx = 41, campY - 44)
+  for (let dx = -25; dx <= 25; dx++) {
+    const wx = 41 + dx;
+    const adx = Math.abs(dx);
+    const roofBottom = campY - 42 + Math.floor((adx * 18) / 27);
+    for (let wy = roofBottom; wy <= campY - 26; wy++) {
+      const logMat = (wy & 1) === 0 ? Mat.HARDWOOD : Mat.SOFTWOOD;
+      stampCell(cells, x0, y0, wx, wy, logMat, 20);
+    }
+  }
+
+  // Cozy attic gable window (wx = 37..45, wy = campY - 35 .. campY - 28)
+  for (let wy = campY - 35; wy <= campY - 28; wy++) {
+    for (let wx = 37; wx <= 45; wx++) {
+      const isFrame = wx === 37 || wx === 45 || wy === campY - 35 || wy === campY - 28;
+      const isMullion = wx === 41 || wy === campY - 31;
+      stampCell(cells, x0, y0, wx, wy, isFrame || isMullion ? Mat.HARDWOOD : Mat.GOLD, 25);
+    }
+  }
+
+  // Steep pitched wooden roof (wx = 14..68, peak at wx = 41, campY - 44)
+  for (let dx = -27; dx <= 27; dx++) {
+    const wx = 41 + dx;
+    const adx = Math.abs(dx);
+    const roofY = campY - 44 + Math.floor((adx * 18) / 27);
+    stampCell(cells, x0, y0, wx, roofY, Mat.HARDWOOD, 20);
+    stampCell(cells, x0, y0, wx, roofY + 1, Mat.SOFTWOOD, 20);
+  }
+
+  // Crimson gable trim under roof peak (Red Scarf homage)
+  for (let wx = 39; wx <= 43; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 39, Mat.TENT_CLOTH, 20);
+  }
+
+  // Tall stone chimney stack rising cleanly through the right roof slope (wx = 57..60)
+  for (let wy = campY - 46; wy <= campY - 26; wy++) {
+    stampCell(cells, x0, y0, 57, wy, Mat.GRANITE, 26);
+    stampCell(cells, x0, y0, 58, wy, Mat.BASALT, 26);
+    stampCell(cells, x0, y0, 59, wy, Mat.BASALT, 26);
+    stampCell(cells, x0, y0, 60, wy, Mat.GRANITE, 26);
+  }
+
+  // Wildflowers tucked beside the porch steps & rear foundation
+  stampCell(cells, x0, y0, 5, campY - 1, Mat.WILDFLOWER, 20);
+  stampCell(cells, x0, y0, 68, campY - 1, Mat.WILDFLOWER, 20);
+  stampCell(cells, x0, y0, 70, campY - 1, Mat.WILDFLOWER, 20);
 }
 
 export function generateChunk(seed: number, cx: number, cy: number): Uint32Array {
@@ -1297,22 +1507,49 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
             mat = depth < 2 ? Mat.SAND : depth < 5 ? Mat.WET_SAND : depth < 12 ? Mat.TOPSOIL : Mat.GRANITE;
           } else if (depth < 2) {
             mat = Mat.GRASS;
-          } else if (depth < 12) {
-            mat = Mat.TOPSOIL;
-          } else if (depth < 18) {
-            mat = (hash2D(wx, wy, seed) & 3) === 0 ? Mat.GRAVEL : Mat.TOPSOIL;
           } else {
-            // Upper sedimentary band hint below topsoil
-            const bandY = wy + strataWarp[lx];
-            mat = ((bandY >> 4) & 3) === 1 ? Mat.SANDSTONE : Mat.GRANITE;
+            // Smooth wavy layer boundaries: blend only right where each layer meets the next
+            const nBound = ctx.terrainB.noise2D(wx * 0.038, wy * 0.055);
+            const dither = (hash2D(wx, wy, seed ^ 0x57a7a) & 255) * (1 / 255);
+            const soilEnd = 12 + nBound * 4;
+            const sandEnd = 52 + strataWarp[lx] * 0.5 + nBound * 8;
+
+            if (depth < soilEnd - 2) {
+              mat = Mat.TOPSOIL;
+            } else if (depth < soilEnd + 2) {
+              const t = smoothstep(soilEnd - 2, soilEnd + 2, depth);
+              mat = dither < t ? Mat.SANDSTONE : Mat.TOPSOIL;
+            } else if (depth < sandEnd - 4) {
+              mat = Mat.SANDSTONE;
+            } else if (depth < sandEnd + 4) {
+              const t = smoothstep(sandEnd - 4, sandEnd + 4, depth);
+              mat = dither < t ? Mat.GRANITE : Mat.SANDSTONE;
+            } else {
+              mat = Mat.GRANITE;
+            }
           }
         } else if (biome === 'forest') {
           if (depth < 2) {
             mat = Mat.GRASS;
-          } else if (depth < 14) {
-            mat = Mat.TOPSOIL;
-          } else if (depth < 20) {
-            mat = Mat.GRAVEL;
+          } else {
+            const nBound = ctx.terrainB.noise2D(wx * 0.038, wy * 0.055);
+            const dither = (hash2D(wx, wy, seed ^ 0x57a7a) & 255) * (1 / 255);
+            const soilEnd = 13 + nBound * 4;
+            const sandEnd = 40 + strataWarp[lx] * 0.4 + nBound * 7;
+
+            if (depth < soilEnd - 2) {
+              mat = Mat.TOPSOIL;
+            } else if (depth < soilEnd + 2) {
+              const t = smoothstep(soilEnd - 2, soilEnd + 2, depth);
+              mat = dither < t ? Mat.SANDSTONE : Mat.TOPSOIL;
+            } else if (depth < sandEnd - 4) {
+              mat = Mat.SANDSTONE;
+            } else if (depth < sandEnd + 4) {
+              const t = smoothstep(sandEnd - 4, sandEnd + 4, depth);
+              mat = dither < t ? Mat.GRANITE : Mat.SANDSTONE;
+            } else {
+              mat = Mat.GRANITE;
+            }
           }
         } else if (biome === 'canyon_desert') {
           if (sy > Y_SEA_LEVEL - 4) {
@@ -1352,32 +1589,25 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
         continue;
       }
 
-      // --- Solid subterranean host rock: Layered horizontal-warped geological strata ---
-      const bandY = wy + strataWarp[lx];
-      const bandIdx = (((bandY >> 4) % 12) + 12) % 12;
+      // --- Solid subterranean host rock: Clean beds that blend smoothly right at layer boundaries ---
+      const nBound = ctx.terrainB.noise2D(wx * 0.025, wy * 0.035);
+      const dither = (hash2D(wx, wy, seed ^ 0x57a7a) & 255) * (1 / 255);
+      const warpedY = wy + strataWarp[lx] * 0.6 + nBound * 12;
+      const upperSandEnd = 90;
+      const midGraniteEnd = 520;
       let mat: Mat = Mat.GRANITE;
-      if (wy < 360) {
-        if (bandIdx === 2 || bandIdx === 3 || bandIdx === 8 || bandIdx === 9) {
-          mat = Mat.SANDSTONE;
-        } else if (bandIdx === 4 && (bandY & 15) < 7) {
-          mat = Mat.GRAVEL;
-        }
-      } else if (wy < 1050) {
-        if (bandIdx === 3 || bandIdx === 4) {
-          mat = Mat.SANDSTONE;
-        } else if (bandIdx === 8 || bandIdx === 11) {
-          mat = Mat.BASALT;
-        } else if (bandIdx === 7 && (bandY & 15) < 7) {
-          mat = Mat.GRAVEL;
-        }
+      if (warpedY < upperSandEnd - 8) {
+        mat = Mat.SANDSTONE;
+      } else if (warpedY < upperSandEnd + 8) {
+        const t = smoothstep(upperSandEnd - 8, upperSandEnd + 8, warpedY);
+        mat = dither < t ? Mat.GRANITE : Mat.SANDSTONE;
+      } else if (warpedY < midGraniteEnd - 24) {
+        mat = Mat.GRANITE;
+      } else if (warpedY < midGraniteEnd + 24) {
+        const t = smoothstep(midGraniteEnd - 24, midGraniteEnd + 24, warpedY);
+        mat = dither < t ? Mat.BASALT : Mat.GRANITE;
       } else {
-        if (bandIdx === 2 || bandIdx === 5 || bandIdx === 11) {
-          mat = Mat.GRANITE;
-        } else if (bandIdx === 8 && (bandY & 15) < 6) {
-          mat = Mat.GRAVEL;
-        } else {
-          mat = Mat.BASALT;
-        }
+        mat = Mat.BASALT;
       }
 
       // Geothermal feeder chimneys rising slightly above Y_DEEP_CORE
@@ -1488,8 +1718,8 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
     for (let s = slot0; s <= slot1; s++) {
       const h = hashInt(s, seed ^ 0x71ee5);
       const tx = s * treeSlotW + 3 + ((h >>> 16) % (treeSlotW - 6));
-      // Keep Spawn Campsite glade (-28..+28) and framing oak slots (-36, +36) free of random trees
-      if (tx >= -44 && tx <= 44) continue;
+      // Keep Spawn Homestead glade (-50..+80) free of random trees
+      if (tx >= -50 && tx <= 80) continue;
 
       const w = computeSurfaceWeights(ctx, tx);
       const biome = w.dominant;
@@ -1497,11 +1727,23 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
 
       const roll = (h & 0xffff) / 65536;
       if (biome === 'meadow' && sy <= Y_SEA_LEVEL - 7) {
-        if (roll < 0.38) {
-          const height = 28 + ((h >>> 8) % 15); // 28..42
-          const trunkW = height >= 36 ? 4 : 3; // 3..4
-          const canopyR = 11 + ((h >>> 12) % 6); // 11..16
-          stampOakTree(cells, x0, y0, tx, sy, height, canopyR, trunkW, Mat.HARDWOOD, false, h);
+        if (roll < 0.42) {
+          const kindRoll = (h >>> 16) % 10;
+          if (kindRoll < 4) {
+            const height = 28 + ((h >>> 8) % 15); // 28..42
+            const trunkW = height >= 36 ? 4 : 3; // 3..4
+            const canopyR = 11 + ((h >>> 12) % 6); // 11..16
+            stampOakTree(cells, x0, y0, tx, sy, height, canopyR, trunkW, Mat.HARDWOOD, false, h);
+          } else if (kindRoll < 7) {
+            const height = 26 + ((h >>> 8) % 12); // 26..37
+            stampBirchTree(cells, x0, y0, tx, sy, height, h);
+          } else if (kindRoll < 9) {
+            const height = 38 + ((h >>> 8) % 18); // 38..55
+            stampConiferTree(cells, x0, y0, tx, sy, height, 3, h);
+          } else {
+            const height = 28 + ((h >>> 8) % 10); // 28..37
+            stampWeepingWillow(cells, x0, y0, tx, sy, height, h);
+          }
         }
       } else if (biome === 'forest' && sy <= Y_SEA_LEVEL - 5) {
         if (roll < 0.84) {
@@ -1535,15 +1777,15 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
       }
     }
 
-    // 2b. Deterministic 2 stately meadow oak trees framing the Spawn Campsite at wx = -36 and wx = +36
-    if (x1 >= -62 && x0 <= 62) {
-      const wLeft = computeSurfaceWeights(ctx, -36);
-      const syLeft = computeSurfaceYFromContext(ctx, -36, wLeft);
-      stampOakTree(cells, x0, y0, -36, syLeft, 36, 12, 4, Mat.HARDWOOD, false, hashInt(-36, seed ^ 0xca40));
+    // 2b. Deterministic framing trees outside the Spawn Homestead at wx = -54 and wx = +86
+    if (x1 >= -80 && x0 <= 112) {
+      const wLeft = computeSurfaceWeights(ctx, -54);
+      const syLeft = computeSurfaceYFromContext(ctx, -54, wLeft);
+      stampOakTree(cells, x0, y0, -54, syLeft, 36, 12, 4, Mat.HARDWOOD, false, hashInt(-54, seed ^ 0xca40));
 
-      const wRight = computeSurfaceWeights(ctx, 36);
-      const syRight = computeSurfaceYFromContext(ctx, 36, wRight);
-      stampOakTree(cells, x0, y0, 36, syRight, 38, 13, 4, Mat.HARDWOOD, false, hashInt(36, seed ^ 0xca41));
+      const wRight = computeSurfaceWeights(ctx, 86);
+      const syRight = computeSurfaceYFromContext(ctx, 86, wRight);
+      stampConiferTree(cells, x0, y0, 86, syRight, 46, 4, hashInt(86, seed ^ 0xca41));
     }
 
     // 2c. Scenic meadow boulders & ancient forest fallen timber logs (world-space X slots)
@@ -1631,7 +1873,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   // Stamped last so framing trees/flora can never block headroom or tent walls.
   // ---------------------------------------------------------------------------
   const campY = ctx.spawnCampY;
-  if (x0 <= 26 && x1 >= -8 && y0 <= campY + 4 && y1 >= campY - 30) {
+  if (x0 <= 70 && x1 >= -24 && y0 <= campY + 4 && y1 >= campY - 48) {
     stampSpawnCampsite(cells, x0, y0, campY);
   }
 

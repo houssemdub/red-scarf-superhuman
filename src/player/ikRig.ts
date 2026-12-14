@@ -374,10 +374,10 @@ export class IKRig {
       }
       case 'transform_charge': {
         const c = clamp(input.transformCharge, 0, 1);
-        const jitter = Math.sin(this.time * 88) * 0.3 * (0.3 + c * 0.7);
-        targetBodyAngle = -0.08 * f;
+        const jitter = Math.sin(this.time * 96) * 0.42 * (0.35 + c * 0.65);
+        targetBodyAngle = c < 0.7 ? (-0.12 - c * 0.1) * f : 0.14 * f;
         targetPelvisOffX = jitter;
-        targetPelvisOffY = input.grounded ? 1.65 : 0.55 + Math.sin(this.time * 4.5) * 0.38;
+        targetPelvisOffY = input.grounded ? 1.85 - c * 0.55 : 0.6 + Math.sin(this.time * 5.5) * 0.35;
         break;
       }
       case 'hover': {
@@ -604,9 +604,15 @@ export class IKRig {
           x: fxBack,
           y: input.grounded ? this.sampleGroundY(world, fxBack, groundBaseY) : pelvis.y + 5.5,
         };
-        // Both fists clenched down & out at waist, elbows pulled taut
-        frontHandTarget = { x: pelvis.x + (2.3 + tremor) * f, y: pelvis.y + 0.6 };
-        backHandTarget = { x: pelvis.x - (2.3 - tremor) * f, y: pelvis.y + 0.6 };
+        // Phase 1 (< 0.7): clenched fists pulled tight at waist; Phase 2 (>= 0.7): arms burst wide in ki eruption!
+        if (c < 0.7) {
+          frontHandTarget = { x: pelvis.x + (2.5 + tremor) * f, y: pelvis.y + 0.7 };
+          backHandTarget = { x: pelvis.x - (2.5 - tremor) * f, y: pelvis.y + 0.7 };
+        } else {
+          const flare = (c - 0.7) / 0.3;
+          frontHandTarget = { x: shoulderFront.x + (4.2 + flare * 2.2 + tremor) * f, y: shoulderFront.y - 1.5 - flare * 2.4 };
+          backHandTarget = { x: shoulderBack.x - (4.2 + flare * 2.2 - tremor) * f, y: shoulderBack.y - 1.5 - flare * 2.4 };
+        }
         break;
       }
 

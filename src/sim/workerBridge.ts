@@ -1,5 +1,5 @@
 import { AMBIENT_TEMP_C, CHUNK_SHIFT, decodeTempByte } from './cell.ts';
-import { Mat, isLiquidMat, isSolidMat } from './materials.ts';
+import { MAT_STATE, Mat, StateKind, isLiquidMat, isSolidMat } from './materials.ts';
 import type {
   CellInspectInfo,
   SimEvent,
@@ -131,7 +131,7 @@ export class SimWorkerBridge implements WorldGridView {
 
   init(
     seed: number,
-    chunkRadius: 1 | 2 | 3 | 4,
+    chunkRadius: 1 | 2 | 3 | 4 | 5,
     structuralCollapse: boolean,
     centerX: number,
     centerY: number
@@ -168,7 +168,7 @@ export class SimWorkerBridge implements WorldGridView {
     });
   }
 
-  setSettings(chunkRadius: 1 | 2 | 3 | 4, structuralCollapse: boolean): void {
+  setSettings(chunkRadius: 1 | 2 | 3 | 4 | 5, structuralCollapse: boolean): void {
     this.send({ type: 'set_settings', chunkRadius, structuralCollapse });
   }
 
@@ -227,20 +227,20 @@ export class SimWorkerBridge implements WorldGridView {
         return false;
       default: {
         if (!isSolidMat(mat)) return false;
-        // Falling powders in mid-air (flow === 3) never freeze/block the flying hero
-        if (
-          mat === Mat.SAND ||
-          mat === Mat.WET_SAND ||
-          mat === Mat.MUD ||
-          mat === Mat.GRAVEL
-        ) {
+        // Isolated hail/ice specks suspended in the sky never block flight
+        if (mat === Mat.ICE && this.getMat(wx, wy + 1) === Mat.AIR) {
+          return false;
+        }
+        // Falling, sliding, or air-suspended powders never freeze/block the flying hero
+        if (MAT_STATE[mat] === StateKind.POWDER) {
+          if (this.getMat(wx, wy + 1) === Mat.AIR) return false;
           const snap = this.snapshot;
           if (snap) {
             const lx = Math.floor(wx) - this._originX;
             const ly = Math.floor(wy) - this._originY;
             if (lx >= 0 && ly >= 0 && lx < this._width && ly < this._height) {
               const flow = snap[((ly * this._width + lx) << 2) + 2] & 3;
-              if (flow === 3) return false;
+              if (flow !== 0) return false;
             }
           }
         }
