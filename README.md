@@ -76,3 +76,7 @@ npm run preview   # Preview ./dist locally
 ## GitHub Pages Deployment
 
 Push this repository to GitHub (`main` or `master`), then enable **Repository Settings → Pages → Build and deployment → Source: GitHub Actions**. The workflow in [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) runs tests, builds `./dist` with relative paths (`base: './'`), and deploys automatically.
+
+<div align="center">
+  <img src="./assets/readme-footer.png" alt="Red Scarf: Superhuman" width="480" />
+</div>
