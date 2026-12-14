@@ -15,8 +15,9 @@ Each cell in a `128×128` chunk (`16,384` cells = `64 KB` per chunk) is stored a
 | `30..31` | `2` | `variant` | Deterministic `0..3` shade grain |
 
 ### Worker Snapshot Pipeline (`src/sim/worker.ts`, `src/sim/workerBridge.ts`)
-- Active window defaults to `radius = 3` (`7×7` chunks = `896×896` cells; configurable `5×5`, `7×7`, `9×9`).
-- Cellular simulation executes on the central `5×5` core (`ChunkManager.getSimBounds()`).
+- Active window defaults to `radius = 4` (`9×9` chunks = `1152×1152` cells; configurable `5×5`, `7×7`, `9×9`). Startup preloads `radius = 5` (`11×11` = `121` chunks).
+- Cellular simulation executes on the central `5×5` core (`ChunkManager.getSimBounds()`) with gravity-accelerated falling powders/liquids (`2–3` cells/tick), `1–4` cell horizontal liquid equalization, `1–2` cell rising gases, and Ice thermal hysteresis (`-2°C` freeze / `+4°C` melt).
+- Synchronous uncached chunk generation during live `step()` is capped at `1` chunk/tick with directional frontier prewarming ahead of flight velocity so rapid movement stays stutter-free.
 - Snapshot transfers via ping-pong `ArrayBuffer` (`RGBA8`, `4 bytes/cell`):
   - `R`: `materialId`
   - `G`: quantized temperature (`0..255`)

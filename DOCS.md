@@ -51,7 +51,7 @@ Red-Scarf/
 ## Gameplay Systems
 
 ### Spawn & Meditation (`M`)
-- Every new world preloads a `9×9` (81-chunk) area with a Minecraft-style spiral loader and spawns the hero in **Meditation Pose** levitating calmly above a glowing stone-ringed campfire beside an A-frame tent.
+- Every new world preloads an `11×11` (121-chunk) area with a Minecraft-style spiral loader (`9×9` active loaded window, central `5×5` physics) and spawns the hero in **Meditation Pose** levitating calmly above a glowing stone-ringed campfire beside an A-frame tent.
 - Pressing `M` toggles cross-legged lotus meditation on the ground or in mid-air, gaining passive Mastery (`+1.5/s`) and calming nearby wildlife.
 
 ### 7 Evolution Stages (`T` / `G` / `Hold C`)

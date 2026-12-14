@@ -22,7 +22,8 @@
 - **Zero Enemies:** Pure tactile exploration, elemental chain reactions, and self-mastery.
 - **Pixel-Art IK Hero & 16-Node Verlet Scarf:** World-grid-locked stickman silhouette, responsive locomotion, super-launches, 3-point landings, and **`M` Meditation Pose**.
 - **7 Evolution Stages & 14 Powers:** Transform (`T`/`G`/`Hold C`) from Base Form to Ascended Luminescence and wield all 14 abilities via the slow-motion **`Tab` Radial Wheel**.
-- **Minecraft-Style Session Persistence:** `9×9` spiral chunk preloader, persistent RLE in-session chunks (destroyed terrain never regenerates until tab close or `Reset World`), and configurable bedrock World Border.
+- **Minecraft-Style Session Persistence:** `11×11` (121-chunk) spiral preloader + `9×9` loaded world window with directional prewarming, RLE in-session chunks (destroyed terrain never regenerates until tab close or `Reset World`), and configurable bedrock World Border.
+- **Snappy Falling-Sand Physics:** Gravity-accelerated falling powders & fluids, natural water equalization, thermal phase loops, electricity, and non-blocking clouds, smoke, snow, and dust.
 
 <div align="center">
   <img src="./assets/evolution-stages.png" alt="7 Evolution Stages" width="640" />

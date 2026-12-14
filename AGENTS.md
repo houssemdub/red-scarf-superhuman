@@ -14,7 +14,7 @@ Instructions for coding agents and human contributors working in `Red-Scarf`.
    - `src/world/worldGen.ts` uses `CAVE_CACHE` (`Float32Array(132 * 132)`) and stratum fast-paths; never re-introduce per-cell nested noise loops.
    - Keep `src/sim/chunkManager.ts` session-only (`sessionCache` RLE map). Do not re-add cross-session persistence unless explicitly requested; worlds must reset on tab close or Settings `Reset World`.
 4. **Collision & Movement Rules:**
-   - `SimWorkerBridge.isSolid(wx, wy)` must keep foliage (`LEAVES`, `VINE`, `WILDFLOWER`, `KELP`), `CLOUD`, `FIRE`, `SPARK`, `SEED`, and airborne (`flow === 3`) `SNOW`/`ASH`/`SPACE_DUST` non-blocking so weather and trees never trap the protagonist.
+   - `SimWorkerBridge.isSolid(wx, wy)` must keep foliage (`LEAVES`, `VINE`, `WILDFLOWER`, `KELP`), gases (`CLOUD`, `SMOKE`, `STEAM`, `NATURAL_GAS`), energy (`FIRE`, `SPARK`), `SEED`, `SNOW`, `ASH`, `SPACE_DUST`, and airborne (`flow === 3`) powders non-blocking so weather, particles, and trees never trap or block the flying protagonist.
    - Always scale `WebGLRenderer.render` `zoom` by `viewDpr` (`zoom * viewDpr`) to match `OverlayRenderer` physical-pixel scaling 1:1.
 5. **Input & UI Standards:**
    - Keep `#overlay-canvas { pointer-events: auto; }` so mouse clicks, aiming, and scroll-wheel throttling reach `InputManager`.
