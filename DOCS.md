@@ -1,0 +1,87 @@
+# DOCS.md — Developer & Player Documentation
+
+## Overview
+
+**Red Scarf: Superhuman** is a purely client-side 2D cellular-physics superhuman sandbox built with TypeScript, WebGL2, Web Workers, Canvas 2D pixel-art rendering, and procedural Web Audio. There are zero enemies, health bars, or forced combat loops—the focus is kinetic freedom, elemental chain reactions, and peaceful world exploration from the planetary core to zero-gravity outer space.
+
+## Project Structure
+
+```text
+Red-Scarf/
+├── index.html                  # App entry + PWA manifest link
+├── public/
+│   ├── manifest.webmanifest    # Offline PWA manifest
+│   ├── sw.js                   # Service Worker for offline caching
+│   └── icons/                  # Transparent-BG pixel-art PWA icons
+├── src/
+│   ├── main.ts                 # Game loop, DPR sync, camera, spawn & UI wiring
+│   ├── types.ts                # Shared enums, 7 Evolution Stages, 14 Powers, Worker protocol
+│   ├── styles.css              # Zero-blur Ink, Bone & Crimson theme
+│   ├── audio/soundEngine.ts    # Procedural Web Audio synthesizer & bass limiter
+│   ├── ecosystem/ecosystem.ts  # Sparse peaceful wildlife with per-chunk caps
+│   ├── input/inputManager.ts   # ZQSD/WASD/Arrows + custom keybinds + mouse/wheel
+│   ├── player/
+│   │   ├── ikRig.ts            # Clamped 2-bone IK + 13-14px pixel-hero pose blender
+│   │   ├── scarf.ts            # 16-node Verlet crimson scarf + Mach ribbons
+│   │   └── playerController.ts # Movement, flight, meditation, anti-stuck, 7 stages
+│   ├── powers/powerSystem.ts   # 14 powers + dual-mode Tap/Hold Radial Wheel
+│   ├── render/
+│   │   ├── pixelDraw.ts        # Integer world-grid Bresenham/pixel sprite rasterizer
+│   │   ├── webglRenderer.ts    # WebGL2 terrain/sky/starfield + separable Gaussian bloom
+│   │   └── overlayRenderer.ts  # Pixel-art hero, 16-node scarf, 7 auras, VFX, wildlife
+│   ├── sim/
+│   │   ├── cell.ts             # 32-bit packed cell format
+│   │   ├── materials.ts        # 46 materials + WebGL2 LUT + Sandboxels reactions
+│   │   ├── rle.ts              # Lossless Uint32Array RLE codec
+│   │   ├── chunkManager.ts     # Active window, 9x9 preloading, RLE session cache, border
+│   │   ├── physicsStep.ts      # Gravity, fluids, heat, electricity, collapse, weather, powers
+│   │   ├── worker.ts           # Dedicated physics Web Worker
+│   │   └── workerBridge.ts     # Transferable ping-pong bridge & WorldGridView
+│   ├── ui/
+│   │   ├── hud.ts              # Minimalist telemetry, power bar, 14-slice Radial Wheel
+│   │   ├── loadingScreen.ts    # Minecraft-style spiral chunk grid loader
+│   │   ├── sandboxDrawer.ts    # Material brushes, geometry tools, weather/time/teleports
+│   │   └── settingsModal.ts    # Controls, Graphics, Simulation (border/grid/reset), Audio
+│   └── world/
+│       ├── noise.ts            # Seeded PRNG + 2D Simplex/FBM/Ridged noise
+│       └── worldGen.ts         # 5 vertical strata, biomes, caves, campsite (campfire + tent)
+└── tests/                      # Vitest unit, physics, worldgen & player suites
+```
+
+## Gameplay Systems
+
+### Spawn & Meditation (`M`)
+- Every new world preloads a `9×9` (81-chunk) area with a Minecraft-style spiral loader and spawns the hero in **Meditation Pose** levitating calmly above a glowing stone-ringed campfire beside an A-frame tent.
+- Pressing `M` toggles cross-legged lotus meditation on the ground or in mid-air, gaining passive Mastery (`+1.5/s`) and calming nearby wildlife.
+
+### 7 Evolution Stages (`T` / `G` / `Hold C`)
+| Stage | Name | Speed / Power | Signature Visual |
+| :--- | :--- | :--- | :--- |
+| `BASE` | Base Form | `1.0×` / `1.0×` | Pure black silhouette, crimson scarf |
+| `I` | Awakened Surge | `1.8×` / `1.6×` | Golden-amber flames & rising sparks |
+| `II` | Voltaic Tempest | `2.5×` / `2.3×` | Emerald-cyan plasma & branching lightning |
+| `III` | Crimson Overdrive | `3.3×` / `3.1×` | Blazing crimson-white volcanic aura |
+| `IV` | Solar Corona | `4.2×` / `4.0×` | Molten gold-orange corona + ambient heat |
+| `V` | Void Eclipse | `5.2×` / `5.2×` | Obsidian singularity + violet lensing |
+| `VI` | Ascended Luminescence | `6.5×` / `6.8×` | Silver-white crystalline rings + zero recoil |
+
+### 14 Superhuman Powers (`Tab` or `Middle Click`)
+1. **Heat Vision** (`HOLD LMB`) — Dual thermal beams that melt rock/sand into magma/glass.
+2. **Charged Beam Wave** (`HOLD & RELEASE LMB`) — Carves tunnels through terrain.
+3. **Telekinesis** (`HOLD LMB/RMB + E`) — Grip/hurl cells or compress into an exploding Meteor Core.
+4. **Cryo Breath** (`HOLD LMB`) — Freezes water to ice and magma to obsidian/basalt.
+5. **Super Breath** (`HOLD LMB`) — Zero-heat wind gust that parts water and sand.
+6. **Sonic Shockwave** (`CLICK LMB / A`) — Radial kinetic pressure blast.
+7. **Blink Dash** (`CLICK LMB`) — Instant teleport toward cursor with afterimage.
+8. **Gravity Well** (`HOLD LMB`) — Swirling orbital singularity pulling loose matter.
+9. **Protective Aura** (`CLICK LMB / F`) — Repulsive forcefield for underwater pockets & earth boring.
+10. **Supersonic Focus** (`HOLD LMB / SHIFT`) — Mach-cone burst & aerodynamic wake.
+11. **Sky Lightning** (`CLICK / HOLD LMB`) — Branching lightning bolts electrifying water/metals.
+12. **Tectonic Pillar** (`CLICK / HOLD LMB`) — Raises granite/sandstone monoliths from ground.
+13. **Solar Supernova** (`HOLD & RELEASE LMB`) — Miniature sun projectile that radiates heat and detonates.
+14. **Void Annihilation** (`HOLD LMB`) — Disintegrates obsidian & bedrock into space dust with zero heat.
+
+### World Persistence & Border
+- Generated and modified chunks remain RLE-cached in RAM for the current browser session—destroyed craters and carved caves stay permanent when you leave and return.
+- Closing the browser tab or clicking **Reset World** in `Esc` Settings clears the session world.
+- **World Border** (`1.5k`, `3k`, `6k`, `12k`, `None`) can be configured in `Esc` Settings → Simulation.
