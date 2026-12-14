@@ -73,11 +73,11 @@ export class LoadingScreen {
 
   private readonly tiles = new Map<string, LoadedTileState>();
   private dpr = 1;
-  private radius: 1 | 2 | 3 | 4 = 3;
+  private radius: 1 | 2 | 3 | 4 | 5 = 5;
   private centerCx = Number.NaN;
   private centerCy = Number.NaN;
   private loadedCount = 0;
-  private totalCount = 49;
+  private totalCount = 121;
   private statusLabel = 'PRELOADING WORLD';
   private visible = false;
   private rafId: number | null = null;

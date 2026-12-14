@@ -26,11 +26,13 @@ let preloadQueue: Array<{ cx: number; cy: number }> = [];
 let preloadIndex = 0;
 let preloadCenterCx = 0;
 let preloadCenterCy = 0;
-let preloadRadius: 1 | 2 | 3 | 4 = 3;
+let preloadRadius: 1 | 2 | 3 | 4 | 5 = 5;
 let lastPreloadX = 0;
 let lastPreloadY = 0;
 let lastTimeOfDay = 0.5;
 let worldBorderChunks = 0;
+let lastStepX = 0;
+let lastStepY = 0;
 
 function acquireBuffer(byteLength: number): ArrayBuffer {
   while (recycledBuffers.length > 0) {
@@ -123,7 +125,7 @@ function processPreloadTurn(sessionId: number): void {
   }, 0);
 }
 
-function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 | 3 | 4): void {
+function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 | 3 | 4 | 5): void {
   if (preloadTimer !== null) {
     clearTimeout(preloadTimer);
     preloadTimer = null;
@@ -134,7 +136,7 @@ function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 |
   lastPreloadY = centerY;
 
   const win = chunks.beginCenterWindow(centerX, centerY);
-  const targetRadius: 1 | 2 | 3 | 4 = radiusOverride ?? chunks.getRadius();
+  const targetRadius: 1 | 2 | 3 | 4 | 5 = radiusOverride ?? chunks.getRadius();
   preloadQueue = getSpiralChunkOrder(win.centerCx, win.centerCy, targetRadius);
   preloadIndex = 0;
   preloadCenterCx = win.centerCx;
@@ -148,14 +150,23 @@ function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 |
   }, 0);
 }
 
-function prewarmFrontierRing(centerX: number, centerY: number): void {
+function prewarmFrontierRing(centerX: number, centerY: number, dirX: number, dirY: number): void {
   const centerCx = Math.floor(centerX) >> CHUNK_SHIFT;
   const centerCy = Math.floor(centerY) >> CHUNK_SHIFT;
   const base = chunks.getRadius();
   const t0 = performance.now();
 
-  // Nearest ring first so chunks are always cached before the loaded window reaches them
-  for (let r = base + 1; r <= base + 3; r++) {
+  // Prioritize chunks ahead of the player's flight/movement direction first
+  const hasDir = Math.abs(dirX) + Math.abs(dirY) > 0.5;
+  const nx = hasDir ? dirX / (Math.hypot(dirX, dirY) || 1) : 0;
+  const ny = hasDir ? dirY / (Math.hypot(dirX, dirY) || 1) : 0;
+
+  for (let r = base + 1; r <= base + 2; r++) {
+    let bestCx = 0;
+    let bestCy = 0;
+    let bestScore = -1e9;
+    let found = false;
+
     for (let dy = -r; dy <= r; dy++) {
       const edgeRow = dy === -r || dy === r;
       const step = edgeRow ? 1 : r * 2;
@@ -163,9 +174,20 @@ function prewarmFrontierRing(centerX: number, centerY: number): void {
         const cx = centerCx + dx;
         const cy = centerCy + dy;
         if (chunks.isChunkCachedOrLoaded(cx, cy)) continue;
-        chunks.prewarmChunk(cx, cy);
-        if (performance.now() - t0 > 6) return;
+        const score = hasDir ? dx * nx + dy * ny : 0;
+        if (!found || score > bestScore) {
+          found = true;
+          bestScore = score;
+          bestCx = cx;
+          bestCy = cy;
+        }
       }
+    }
+
+    if (found) {
+      chunks.prewarmChunk(bestCx, bestCy);
+      if (performance.now() - t0 > 5) return;
+      r--; // check if another chunk in this same ring fits in budget
     }
   }
 }
@@ -178,7 +200,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       chunks.setBorderChunks(worldBorderChunks);
       physics = new PhysicsEngine(chunks, cmd.structuralCollapse);
       recycledBuffers.length = 0;
-      startPreload(cmd.centerX, cmd.centerY, 4);
+      startPreload(cmd.centerX, cmd.centerY, 5);
       break;
     }
 
@@ -203,7 +225,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       }
       physics.structuralCollapse = cmd.structuralCollapse;
       if (radiusChanged && preloadActive) {
-        startPreload(lastPreloadX, lastPreloadY, preloadRadius === 4 ? 4 : cmd.chunkRadius);
+        startPreload(lastPreloadX, lastPreloadY, preloadRadius === 5 ? 5 : cmd.chunkRadius);
       }
       break;
     }
@@ -211,7 +233,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
     case 'reset_world': {
       chunks.setSeed(cmd.seed);
       physics.resetState();
-      startPreload(cmd.centerX, cmd.centerY, 4);
+      startPreload(cmd.centerX, cmd.centerY, 5);
       break;
     }
 
@@ -225,10 +247,16 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       if (preloadActive) {
         break;
       }
-      // Ensure full active window never shows blank missing-chunk holes
-      chunks.updateCenter(cmd.centerX, cmd.centerY, undefined, 25);
+      const moveDx = cmd.centerX - lastStepX;
+      const moveDy = cmd.centerY - lastStepY;
+      lastStepX = cmd.centerX;
+      lastStepY = cmd.centerY;
+
+      // Cap synchronous generation per step to 1 chunk so fast flight NEVER stutters;
+      // cached chunks restore instantaneously with zero cap, and 9x9 margin hides outer-ring fill.
+      chunks.updateCenter(cmd.centerX, cmd.centerY, undefined, 1);
       const events = physics.step(cmd.weather);
-      prewarmFrontierRing(cmd.centerX, cmd.centerY);
+      prewarmFrontierRing(cmd.centerX, cmd.centerY, moveDx, moveDy);
       emitFrameSnapshot(cmd.timeOfDay, events);
       break;
     }

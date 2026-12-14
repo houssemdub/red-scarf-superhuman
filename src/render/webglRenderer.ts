@@ -308,10 +308,10 @@ void main() {
     }
     col = mix(backdrop, waterTint, 0.80);
   }
-  // Glass (11) & Ice (15) crystalline translucency
+  // Glass (11) & Ice (15) crystalline translucency (static spatial facets, zero blinking)
   else if (matId == 11 || matId == 15) {
-    float glint = smoothstep(0.78, 0.98, sin(worldPos.x * 0.35 + worldPos.y * 0.35 + u_timeSec * 0.7));
-    col = mix(backdrop, col + vec3(0.16, 0.22, 0.28) * glint, matId == 11 ? 0.58 : 0.84);
+    float glint = smoothstep(0.65, 0.98, sin(worldPos.x * 0.28 + worldPos.y * 0.28));
+    col = mix(backdrop, col + vec3(0.08, 0.12, 0.16) * glint, matId == 11 ? 0.58 : 0.86);
   }
   // Gases (Steam 17, Cloud 18, Natural Gas 21, Smoke 22) soft blend over sky
   else if (stateKind == 4) {

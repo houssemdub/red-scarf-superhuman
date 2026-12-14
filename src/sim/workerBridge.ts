@@ -207,30 +207,45 @@ export class SimWorkerBridge implements WorldGridView {
 
   isSolid(wx: number, wy: number): boolean {
     const mat = this.getMat(wx, wy);
-    // Foliage, clouds, and falling weather never block the hero's path
+    // Foliage, clouds, smoke, gases, falling particles, snow, ash, and space dust never block hero flight/movement
     switch (mat) {
+      case Mat.AIR:
       case Mat.LEAVES:
       case Mat.VINE:
       case Mat.WILDFLOWER:
       case Mat.KELP:
       case Mat.CLOUD:
+      case Mat.SMOKE:
+      case Mat.STEAM:
+      case Mat.NATURAL_GAS:
       case Mat.FIRE:
       case Mat.SPARK:
       case Mat.SEED:
-        return false;
       case Mat.SNOW:
       case Mat.ASH:
-      case Mat.SPACE_DUST: {
-        // Only settled (flow !== 3) powder is solid footing; airborne flakes/dust are passable
-        const snap = this.snapshot;
-        if (!snap) return false;
-        const lx = Math.floor(wx) - this._originX;
-        const ly = Math.floor(wy) - this._originY;
-        const flow = snap[((ly * this._width + lx) << 2) + 2] & 7 & 3;
-        return flow !== 3;
+      case Mat.SPACE_DUST:
+        return false;
+      default: {
+        if (!isSolidMat(mat)) return false;
+        // Falling powders in mid-air (flow === 3) never freeze/block the flying hero
+        if (
+          mat === Mat.SAND ||
+          mat === Mat.WET_SAND ||
+          mat === Mat.MUD ||
+          mat === Mat.GRAVEL
+        ) {
+          const snap = this.snapshot;
+          if (snap) {
+            const lx = Math.floor(wx) - this._originX;
+            const ly = Math.floor(wy) - this._originY;
+            if (lx >= 0 && ly >= 0 && lx < this._width && ly < this._height) {
+              const flow = snap[((ly * this._width + lx) << 2) + 2] & 3;
+              if (flow === 3) return false;
+            }
+          }
+        }
+        return true;
       }
-      default:
-        return isSolidMat(mat);
     }
   }
 

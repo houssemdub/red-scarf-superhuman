@@ -118,7 +118,7 @@ export interface GameSettings {
   };
   simulation: {
     tickRate: 30 | 60;
-    chunkRadius: 1 | 2 | 3 | 4; // 1 => 3x3, 2 => 5x5
+    chunkRadius: 1 | 2 | 3 | 4; // 2 => 5x5, 3 => 7x7, 4 => 9x9 (physics runs on central 5x5)
     wildlifeDensity: number; // 0..1.5
     structuralCollapse: boolean;
     worldBorder: number; // half-width in cells, 0 = infinite
@@ -227,7 +227,7 @@ export function createDefaultSettings(): GameSettings {
     },
     simulation: {
       tickRate: 60,
-      chunkRadius: 3,
+      chunkRadius: 4,
       wildlifeDensity: 1.0,
       structuralCollapse: true,
       worldBorder: 6000,
@@ -307,7 +307,7 @@ export interface WorkerLoadProgressMessage {
   type: 'load_progress';
   centerCx: number;
   centerCy: number;
-  radius: 1 | 2 | 3 | 4;
+  radius: 1 | 2 | 3 | 4 | 5;
   loaded: number;
   total: number;
   tile: ChunkTileStatus;

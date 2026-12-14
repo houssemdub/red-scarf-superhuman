@@ -393,7 +393,10 @@ export class PhysicsEngine {
       const nTemp = nMat === Mat.AIR && nCell === 0 ? AMBIENT_TEMP_C : getTempC(nCell);
       const diff = nTemp - temp;
       if (diff > 0.5 || diff < -0.5) {
-        const rate = (condA + MAT_CONDUCTIVITY[nMat]) * 0.06;
+        let rate = (condA + MAT_CONDUCTIVITY[nMat]) * 0.06;
+        if (nMat === Mat.AIR && (mat === Mat.ICE || mat === Mat.SNOW)) {
+          rate *= 0.12;
+        }
         const delta = diff * rate;
         temp += delta;
         changed = true;
@@ -723,12 +726,27 @@ export class PhysicsEngine {
       }
     }
 
-    // Try straight down (or up in gravity flip)
+    // Try straight down with falling-sand gravity acceleration (up to 3 cells/tick when falling)
     if (this.chunks.isInBounds(wx, wy + dy)) {
-      const belowCell = this.chunks.getCell(wx, wy + dy);
-      const belowMat = belowCell & 0xff;
-      if (this.canDisplaceForPowder(belowMat, myDensity)) {
-        this.swapCells(wx, wy, setFlow(cell, 3), wx, wy + dy, belowCell, originX, originY, width, parity);
+      const maxSteps = grav >= 0.8 && mat !== Mat.SNOW ? (getFlow(cell) === 3 ? 3 : 2) : 1;
+      let landedY = wy;
+      let landedCell = 0;
+      for (let s = 1; s <= maxSteps; s++) {
+        const ny = wy + dy * s;
+        if (!this.chunks.isInBounds(wx, ny)) break;
+        const c = this.chunks.getCell(wx, ny);
+        const m = c & 0xff;
+        if (this.canDisplaceForPowder(m, myDensity)) {
+          landedY = ny;
+          landedCell = c;
+          // Stop in liquid instead of tunneling through multiple liquid rows at once
+          if (MAT_STATE[m] === StateKind.LIQUID) break;
+        } else {
+          break;
+        }
+      }
+      if (landedY !== wy) {
+        this.swapCells(wx, wy, setFlow(cell, 3), wx, landedY, landedCell, originX, originY, width, parity);
         return;
       }
     }
@@ -787,13 +805,27 @@ export class PhysicsEngine {
     const myDensity = MAT_DENSITY[mat];
     const prevFlow = getFlow(cell);
 
-    // 1. Fall straight
+    // 1. Fall straight with realistic fluid gravity acceleration (up to 3 cells/tick for fast liquids)
     if (this.chunks.isInBounds(wx, wy + dy)) {
       const belowCell = this.chunks.getCell(wx, wy + dy);
       const belowMat = belowCell & 0xff;
       if (this.canDisplaceForLiquid(belowMat, myDensity)) {
         if (visc <= 2 || this.randFloat() < 2 / (visc + 1)) {
-          this.swapCells(wx, wy, setFlow(cell, 3), wx, wy + dy, belowCell, originX, originY, width, parity);
+          const maxSteps = grav >= 0.8 && visc <= 2 ? (prevFlow === 3 ? 3 : 2) : 1;
+          let landedY = wy + dy;
+          let landedCell = belowCell;
+          for (let s = 2; s <= maxSteps; s++) {
+            const ny = wy + dy * s;
+            if (!this.chunks.isInBounds(wx, ny)) break;
+            const c = this.chunks.getCell(wx, ny);
+            if (this.canDisplaceForLiquid(c & 0xff, myDensity)) {
+              landedY = ny;
+              landedCell = c;
+            } else {
+              break;
+            }
+          }
+          this.swapCells(wx, wy, setFlow(cell, 3), wx, landedY, landedCell, originX, originY, width, parity);
           return;
         }
       } else if (mat === Mat.WATER && prevFlow === 3 && belowMat === Mat.WATER && dy === 1) {
@@ -859,43 +891,31 @@ export class PhysicsEngine {
       }
     }
 
-    // 4. Smooth 1-2 cell horizontal equalization with persistent flow direction (no 5-cell teleports)
+    // 4. Brisk 1-4 cell horizontal equalization with persistent flow direction (no basin shimmer)
     if (visc > 1 && this.randFloat() >= 1 / visc) return;
 
+    const maxSpread = visc <= 1 ? 4 : 1;
     for (let attempt = 0; attempt < 2; attempt++) {
       const dx = attempt === 0 ? dir0 : -dir0;
-      const x1 = wx + dx;
-      if (!this.chunks.isInBounds(x1, wy)) continue;
-      const c1 = this.chunks.getCell(x1, wy);
-      if (!this.canDisplaceForLiquid(c1 & 0xff, myDensity)) continue;
-
-      let targetX = x1;
-      let targetCell = c1;
-      const dropAt1 =
-        this.chunks.isInBounds(x1, wy + dy) &&
-        this.canDisplaceForLiquid(this.chunks.getCell(x1, wy + dy) & 0xff, myDensity);
-
-      // Step a second cell only for low-viscosity fluids when 1*dx is open and not already over a drop
-      if (!dropAt1 && visc <= 1) {
-        const x2 = wx + dx * 2;
-        if (this.chunks.isInBounds(x2, wy)) {
-          const c2 = this.chunks.getCell(x2, wy);
-          if (this.canDisplaceForLiquid(c2 & 0xff, myDensity)) {
-            const dropAt2 =
-              this.chunks.isInBounds(x2, wy + dy) &&
-              this.canDisplaceForLiquid(this.chunks.getCell(x2, wy + dy) & 0xff, myDensity);
-            const flowDir = dx < 0 ? 1 : 2;
-            if (dropAt2 || prevFlow === flowDir) {
-              targetX = x2;
-              targetCell = c2;
-            }
-          }
+      let targetX = wx;
+      let targetCell = 0;
+      for (let dist = 1; dist <= maxSpread; dist++) {
+        const tx = wx + dx * dist;
+        if (!this.chunks.isInBounds(tx, wy)) break;
+        const c = this.chunks.getCell(tx, wy);
+        if (!this.canDisplaceForLiquid(c & 0xff, myDensity)) break;
+        targetX = tx;
+        targetCell = c;
+        // Stop right above a drop so waterfalls pour naturally over ledges
+        if (this.chunks.isInBounds(tx, wy + dy) && this.canDisplaceForLiquid(this.chunks.getCell(tx, wy + dy) & 0xff, myDensity)) {
+          break;
         }
       }
-
-      const nextFlow = dx < 0 ? 1 : 2;
-      this.swapCells(wx, wy, setFlow(cell, nextFlow), targetX, wy, targetCell, originX, originY, width, parity);
-      return;
+      if (targetX !== wx) {
+        const nextFlow = dx < 0 ? 1 : 2;
+        this.swapCells(wx, wy, setFlow(cell, nextFlow), targetX, wy, targetCell, originX, originY, width, parity);
+        return;
+      }
     }
 
     // Settle calmly when bounded on both sides to eliminate flat-basin shimmer
@@ -967,15 +987,26 @@ export class PhysicsEngine {
     const riseDy = grav < 0 ? 1 : -1;
     const dx = ((this.randU32() % 3) | 0) - 1;
 
-    // Prefer rising straight or diagonally
-    if (this.randFloat() < 0.72) {
+    // Prefer rising straight or diagonally (2-cell lift for lively steam/smoke)
+    if (this.randFloat() < 0.82) {
       const nx = wx + dx;
       const ny = wy + riseDy;
       if (this.chunks.isInBounds(nx, ny)) {
         const target = this.chunks.getCell(nx, ny);
         const tMat = target & 0xff;
         if (tMat === Mat.AIR || (MAT_STATE[tMat] === StateKind.GAS && MAT_DENSITY[tMat] > MAT_DENSITY[mat])) {
-          this.swapCells(wx, wy, cell, nx, ny, target, originX, originY, width, parity);
+          let finalX = nx;
+          let finalY = ny;
+          let finalTarget = target;
+          const ny2 = ny + riseDy;
+          if (tMat === Mat.AIR && this.randFloat() < 0.55 && this.chunks.isInBounds(nx, ny2)) {
+            const t2 = this.chunks.getCell(nx, ny2);
+            if ((t2 & 0xff) === Mat.AIR) {
+              finalY = ny2;
+              finalTarget = t2;
+            }
+          }
+          this.swapCells(wx, wy, cell, finalX, finalY, finalTarget, originX, originY, width, parity);
           return;
         }
       }

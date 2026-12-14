@@ -64,7 +64,7 @@ function loadSettings(): GameSettings {
       simulation: {
         ...defaults.simulation,
         ...(parsed.simulation ?? {}),
-        chunkRadius: Math.max(3, parsed.simulation?.chunkRadius ?? 3) as 3 | 4,
+        chunkRadius: Math.max(4, parsed.simulation?.chunkRadius ?? 4) as 4,
       },
       audio: { ...defaults.audio, ...(parsed.audio ?? {}) },
     };
@@ -851,8 +851,8 @@ function bootstrap(): void {
       zoom: zoom * viewDpr,
       originX: sim.originX,
       originY: sim.originY,
-      gridW: sim.width || 896,
-      gridH: sim.height || 896,
+      gridW: sim.width || 1152,
+      gridH: sim.height || 1152,
       timeOfDay: sandboxState.timeOfDay,
       timeSec: elapsedSec,
       bloom: settings.graphics.bloom,
