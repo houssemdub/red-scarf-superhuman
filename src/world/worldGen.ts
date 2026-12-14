@@ -1,0 +1,1641 @@
+import { CHUNK_CELLS, CHUNK_SIZE, hashVariant, packCell } from '../sim/cell.ts';
+import { Mat, MAT_DEFAULT_TEMP } from '../sim/materials.ts';
+import {
+  type BiomeId,
+  Y_CAVES_START,
+  Y_DEEP_CORE,
+  Y_EXOSPHERE,
+  Y_SEA_LEVEL,
+  Y_SPACE,
+  Y_TROPOSPHERE,
+} from '../types.ts';
+import { hash2D, hashFloat, hashFloat2D, hashInt, Noise2D } from './noise.ts';
+
+interface SeedContext {
+  seed: number;
+  spawnCampY: number;
+  continental: Noise2D;
+  temperature: Noise2D;
+  moisture: Noise2D;
+  terrainA: Noise2D;
+  terrainB: Noise2D;
+  cloud: Noise2D;
+  caveA: Noise2D;
+  caveB: Noise2D;
+  caveBiome: Noise2D;
+  ore: Noise2D;
+  oil: Noise2D;
+  core: Noise2D;
+  space: Noise2D;
+}
+
+const CONTEXT_CACHE = new Map<number, SeedContext>();
+const MAX_CACHED_SEEDS = 8;
+
+function getSeedContext(seed: number): SeedContext {
+  const s = seed | 0;
+  let ctx = CONTEXT_CACHE.get(s);
+  if (ctx) return ctx;
+
+  ctx = {
+    seed: s,
+    spawnCampY: 12,
+    continental: new Noise2D(hashInt(s, 0x101)),
+    temperature: new Noise2D(hashInt(s, 0x202)),
+    moisture: new Noise2D(hashInt(s, 0x303)),
+    terrainA: new Noise2D(hashInt(s, 0x404)),
+    terrainB: new Noise2D(hashInt(s, 0x505)),
+    cloud: new Noise2D(hashInt(s, 0x606)),
+    caveA: new Noise2D(hashInt(s, 0x707)),
+    caveB: new Noise2D(hashInt(s, 0x808)),
+    caveBiome: new Noise2D(hashInt(s, 0x909)),
+    ore: new Noise2D(hashInt(s, 0xa0a)),
+    oil: new Noise2D(hashInt(s, 0xb0b)),
+    core: new Noise2D(hashInt(s, 0xc0c)),
+    space: new Noise2D(hashInt(s, 0xd0d)),
+  };
+
+  const w0 = computeSurfaceWeights(ctx, 0);
+  const raw0 = computeRawSurfaceY(ctx, 0, w0);
+  ctx.spawnCampY = Math.max(-6, Math.min(22, Math.round(raw0)));
+
+  if (CONTEXT_CACHE.size >= MAX_CACHED_SEEDS) {
+    const oldest = CONTEXT_CACHE.keys().next().value;
+    if (oldest !== undefined) CONTEXT_CACHE.delete(oldest);
+  }
+  CONTEXT_CACHE.set(s, ctx);
+  return ctx;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+type SurfaceBiome = 'meadow' | 'forest' | 'canyon_desert' | 'alpine_glacier' | 'ocean';
+
+interface SurfaceWeights {
+  meadow: number;
+  forest: number;
+  canyon: number;
+  alpine: number;
+  ocean: number;
+  dominant: SurfaceBiome;
+}
+
+function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
+  const sx = wx * 0.00055;
+  // Spawn meadow bias around wx = 0 so initial landing & campsite are always pleasant sunlit meadow
+  const spawnFactor = Math.exp(-(wx * wx) / (260 * 260));
+
+  const continental = ctx.continental.fbm(sx, 1.3, 3) + 0.55 * spawnFactor;
+  const temp = ctx.temperature.fbm(sx + 17.4, -4.1, 3) * (1 - 0.8 * spawnFactor);
+  const moist = ctx.moisture.fbm(sx - 23.8, 9.2, 3) * (1 - 0.8 * spawnFactor);
+
+  // Crisp coastal drop-off ocean blend from continentalness
+  const ocean = 1 - smoothstep(-0.3, -0.08, continental);
+  const land = 1 - ocean;
+
+  // Land biome weights driven by macro temperature & moisture
+  const alpineRaw = smoothstep(-0.08, -0.34, temp);
+  const canyonRaw = smoothstep(0.08, 0.34, temp) * smoothstep(0.18, -0.14, moist);
+  const forestRaw = smoothstep(0.05, 0.32, moist) * smoothstep(-0.32, -0.05, temp);
+  const meadowRaw = Math.max(0.08, 1 - Math.min(1, alpineRaw * 0.95 + canyonRaw * 0.95 + forestRaw * 0.85));
+
+  const landSum = alpineRaw + canyonRaw + forestRaw + meadowRaw;
+  const inv = landSum > 0 ? land / landSum : 0;
+
+  const meadow = meadowRaw * inv;
+  const forest = forestRaw * inv;
+  const canyon = canyonRaw * inv;
+  const alpine = alpineRaw * inv;
+
+  let dominant: SurfaceBiome = 'meadow';
+  let best = meadow;
+  if (forest > best) {
+    best = forest;
+    dominant = 'forest';
+  }
+  if (canyon > best) {
+    best = canyon;
+    dominant = 'canyon_desert';
+  }
+  if (alpine > best) {
+    best = alpine;
+    dominant = 'alpine_glacier';
+  }
+  if (ocean > best) {
+    dominant = 'ocean';
+  }
+
+  return { meadow, forest, canyon, alpine, ocean, dominant };
+}
+
+function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): number {
+  const nBroad = ctx.terrainA.fbm(wx * 0.0028, 0.5, 4);
+  const nDetail = ctx.terrainB.fbm(wx * 0.011, -1.7, 3);
+
+  // Rolling emerald meadow valleys with occasional natural shallow pond depressions (never near spawn clearing)
+  const pondClearMask = smoothstep(46, 78, Math.abs(wx));
+  const pondNoise = ctx.moisture.noise2D(wx * 0.0065 + 41.2, 3.7);
+  const pondDip = smoothstep(0.38, 0.72, pondNoise) * pondClearMask;
+  const hMeadow = 12 + nBroad * 26 + nDetail * 5 + pondDip * 34;
+
+  // Scenic rolling ancient forest hillsides
+  const hForest = 2 + nBroad * 42 + nDetail * 9;
+
+  // Bold stepped sandstone mesas & dramatic canyon cliffs (terraceStep = 22)
+  const rawCanyon = -18 + nBroad * 78 + nDetail * 5;
+  const terraceStep = 22;
+  const tScaled = rawCanyon / terraceStep;
+  const tFloor = Math.floor(tScaled);
+  const tFrac = tScaled - tFloor;
+  const duneRipple = Math.sin(wx * 0.042 + nBroad * 2.4) * 1.4;
+  const hCanyon = (tFloor + smoothstep(0.28, 0.76, tFrac)) * terraceStep + duneRipple;
+
+  // Dramatic high snow-capped alpine peaks rising deep into negative Y
+  const alpineRidge = ctx.terrainA.ridged(wx * 0.0024, 7.3, 4);
+  const alpineSub = ctx.terrainB.ridged(wx * 0.0065, -4.2, 2);
+  const hAlpine = -58 - alpineRidge * 165 - alpineSub * 24 + nDetail * 10;
+
+  // Crisp deep ocean seabed well below Y_SEA_LEVEL (40)
+  const hOcean = 156 + nBroad * 48 + nDetail * 8;
+
+  return (
+    w.meadow * hMeadow +
+    w.forest * hForest +
+    w.canyon * hCanyon +
+    w.alpine * hAlpine +
+    w.ocean * hOcean
+  );
+}
+
+function computeSurfaceYFromContext(ctx: SeedContext, wx: number, w: SurfaceWeights): number {
+  const raw = computeRawSurfaceY(ctx, wx, w);
+
+  // Smoothly flatten the Spawn Campsite Glade (|wx| <= 34), completely flat across wx = -16..+26
+  if (wx >= -34 && wx <= 34) {
+    if (wx >= -16 && wx <= 26) {
+      return ctx.spawnCampY;
+    }
+    const flatT = wx < -16 ? smoothstep(-34, -16, wx) : 1 - smoothstep(26, 34, wx);
+    return Math.round(raw + (ctx.spawnCampY - raw) * flatT);
+  }
+
+  return Math.round(raw);
+}
+
+export function getSpawnCampY(seed: number): number {
+  return getSeedContext(seed).spawnCampY;
+}
+
+export function getSurfaceY(seed: number, wx: number): number {
+  const ctx = getSeedContext(seed);
+  const w = computeSurfaceWeights(ctx, wx);
+  return computeSurfaceYFromContext(ctx, wx, w);
+}
+
+function getCaveSubBiome(ctx: SeedContext, wx: number, wy: number): 'caverns' | 'moss_grotto' | 'crystal_cathedral' {
+  const n = ctx.caveBiome.fbm(wx * 0.0022, wy * 0.0022, 2);
+  if (n > 0.22) return 'crystal_cathedral';
+  if (n < -0.22) return 'moss_grotto';
+  return 'caverns';
+}
+
+const BIOME_PREVIEW_COLORS: Readonly<Record<BiomeId, string>> = {
+  outer_space: '#0c1020',
+  exosphere: '#182b4d',
+  troposphere: '#3d6da3',
+  meadow: '#366832',
+  forest: '#1f4a28',
+  canyon_desert: '#a87442',
+  alpine_glacier: '#c9dce8',
+  ocean: '#1c4f8a',
+  caverns: '#282b36',
+  moss_grotto: '#1f6e52',
+  crystal_cathedral: '#4d9eb5',
+  deep_core: '#b83218',
+};
+
+export function getChunkPreviewColor(seed: number, cx: number, cy: number): string {
+  const midX = cx * CHUNK_SIZE + (CHUNK_SIZE >> 1);
+  const midY = cy * CHUNK_SIZE + (CHUNK_SIZE >> 1);
+  if (midY < Y_SPACE) return BIOME_PREVIEW_COLORS.outer_space;
+  if (midY < Y_EXOSPHERE) return BIOME_PREVIEW_COLORS.exosphere;
+  if (midY < Y_TROPOSPHERE) return BIOME_PREVIEW_COLORS.troposphere;
+  const ctx = getSeedContext(seed);
+  if (midY >= Y_DEEP_CORE) return BIOME_PREVIEW_COLORS.deep_core;
+  if (midY >= Y_CAVES_START) return BIOME_PREVIEW_COLORS[getCaveSubBiome(ctx, midX, midY)];
+  const w = computeSurfaceWeights(ctx, midX);
+  const sy = computeSurfaceYFromContext(ctx, midX, w);
+  const skyLine = w.dominant === 'ocean' ? Math.min(sy, Y_SEA_LEVEL) : sy;
+  if (midY + (CHUNK_SIZE >> 1) < skyLine) return BIOME_PREVIEW_COLORS.troposphere;
+  return BIOME_PREVIEW_COLORS[w.dominant];
+}
+
+export function getBiomeAt(seed: number, wx: number, wy: number): BiomeId {
+  if (wy < Y_SPACE) return 'outer_space';
+  if (wy < Y_EXOSPHERE) return 'exosphere';
+  if (wy < Y_TROPOSPHERE) return 'troposphere';
+  const ctx = getSeedContext(seed);
+  if (wy >= Y_DEEP_CORE) return 'deep_core';
+  if (wy >= Y_CAVES_START) return getCaveSubBiome(ctx, wx, wy);
+  return computeSurfaceWeights(ctx, wx).dominant;
+}
+
+function makeCell(mat: Mat, wx: number, wy: number, tempOverride?: number): number {
+  const temp = tempOverride !== undefined ? tempOverride : MAT_DEFAULT_TEMP[mat];
+  return packCell(mat, temp, hashVariant(wx, wy));
+}
+
+function ambientAirTemp(wy: number): number {
+  if (wy <= Y_SPACE) return -160;
+  if (wy < Y_EXOSPHERE) {
+    const t = (wy - Y_SPACE) / (Y_EXOSPHERE - Y_SPACE);
+    return -160 + t * 145;
+  }
+  if (wy < Y_TROPOSPHERE) {
+    const t = (wy - Y_EXOSPHERE) / (Y_TROPOSPHERE - Y_EXOSPHERE);
+    return -15 + t * 30;
+  }
+  if (wy >= Y_DEEP_CORE) {
+    return Math.min(320, 90 + (wy - Y_DEEP_CORE) * 0.18);
+  }
+  return 20;
+}
+
+// Reusable module-level caches for 10x faster subterranean chunk generation.
+// CAVE_CACHE covers local lx = -2..129, ly = -2..129 (stride 132) via 2x2 coarse grid upsampling.
+const CAVE_PAD = 2;
+const CAVE_STRIDE = CHUNK_SIZE + CAVE_PAD * 2; // 132
+const CAVE_CACHE = new Float32Array(CAVE_STRIDE * CAVE_STRIDE);
+const CAVE_COARSE_SIZE = (CAVE_STRIDE >> 1) + 1; // 67 (covers -2..130 in steps of 2)
+const CAVE_COARSE = new Float32Array(CAVE_COARSE_SIZE * CAVE_COARSE_SIZE);
+
+// Coarse cave sub-biome cache (17x17, step 8, covers local 0..128 seamlessly across chunks)
+const BIOME_COARSE_STEP = 8;
+const BIOME_COARSE_SIZE = CHUNK_SIZE / BIOME_COARSE_STEP + 1; // 17
+const BIOME_COARSE = new Float32Array(BIOME_COARSE_SIZE * BIOME_COARSE_SIZE);
+
+function caveCarveValue(ctx: SeedContext, wx: number, wy: number): number {
+  // Interconnected ridged worm tunnels blended with grand macro cavern chambers
+  const w1 = ctx.caveA.ridged(wx * 0.0115, wy * 0.0135, 2);
+  const w2 = ctx.caveB.ridged(wx * 0.0085 + 31.7, wy * 0.0105 - 19.3, 2);
+  const worms = (w1 > w2 ? w1 : w2) + w1 * w2 * 0.14;
+
+  // Macro vaulted chamber field (stretched slightly horizontally for exploreable caverns)
+  const chamberRaw = ctx.caveB.noise2D(wx * 0.0044 - 17.5, wy * 0.0072 + 11.2);
+  if (chamberRaw <= 0.36) return worms;
+  const chamber = smoothstep(0.36, 0.82, chamberRaw) * 0.94;
+  return (worms > chamber ? worms : chamber) + worms * chamber * 0.08;
+}
+
+function fillCaveCache(ctx: SeedContext, seed: number, x0: number, y0: number): void {
+  const jitterSeed = seed ^ 0xca7e123;
+  // 1. Evaluate cave carve noise ONCE on 2x2 coarse grid
+  for (let gy = 0; gy < CAVE_COARSE_SIZE; gy++) {
+    const wy = y0 - CAVE_PAD + (gy << 1);
+    const coarseRow = gy * CAVE_COARSE_SIZE;
+    for (let gx = 0; gx < CAVE_COARSE_SIZE; gx++) {
+      const wx = x0 - CAVE_PAD + (gx << 1);
+      CAVE_COARSE[coarseRow + gx] = caveCarveValue(ctx, wx, wy);
+    }
+  }
+
+  // 2. Bilinearly upsample into CAVE_CACHE (132x132) with O(1) deterministic edge jitter
+  const cellsPerAxis = CAVE_STRIDE >> 1; // 66
+  for (let gy = 0; gy < cellsPerAxis; gy++) {
+    const cRow0 = gy * CAVE_COARSE_SIZE;
+    const cRow1 = cRow0 + CAVE_COARSE_SIZE;
+    const dstRow0 = (gy << 1) * CAVE_STRIDE;
+    const dstRow1 = dstRow0 + CAVE_STRIDE;
+    const wy0 = y0 - CAVE_PAD + (gy << 1);
+    const wy1 = wy0 + 1;
+
+    for (let gx = 0; gx < cellsPerAxis; gx++) {
+      const v00 = CAVE_COARSE[cRow0 + gx];
+      const v10 = CAVE_COARSE[cRow0 + gx + 1];
+      const v01 = CAVE_COARSE[cRow1 + gx];
+      const v11 = CAVE_COARSE[cRow1 + gx + 1];
+
+      const dx0 = gx << 1;
+      const wx0 = x0 - CAVE_PAD + dx0;
+      const wx1 = wx0 + 1;
+
+      const j00 = ((hash2D(wx0, wy0, jitterSeed) & 255) * (1 / 255) - 0.5) * 0.016;
+      const j10 = ((hash2D(wx1, wy0, jitterSeed) & 255) * (1 / 255) - 0.5) * 0.016;
+      const j01 = ((hash2D(wx0, wy1, jitterSeed) & 255) * (1 / 255) - 0.5) * 0.016;
+      const j11 = ((hash2D(wx1, wy1, jitterSeed) & 255) * (1 / 255) - 0.5) * 0.016;
+
+      CAVE_CACHE[dstRow0 + dx0] = v00 + j00;
+      CAVE_CACHE[dstRow0 + dx0 + 1] = 0.5 * (v00 + v10) + j10;
+      CAVE_CACHE[dstRow1 + dx0] = 0.5 * (v00 + v01) + j01;
+      CAVE_CACHE[dstRow1 + dx0 + 1] = 0.25 * (v00 + v10 + v01 + v11) + j11;
+    }
+  }
+}
+
+function fillCaveBiomeCache(ctx: SeedContext, x0: number, y0: number): void {
+  for (let gy = 0; gy < BIOME_COARSE_SIZE; gy++) {
+    const wy = y0 + gy * BIOME_COARSE_STEP;
+    const row = gy * BIOME_COARSE_SIZE;
+    for (let gx = 0; gx < BIOME_COARSE_SIZE; gx++) {
+      const wx = x0 + gx * BIOME_COARSE_STEP;
+      BIOME_COARSE[row + gx] = ctx.caveBiome.fbm(wx * 0.0022, wy * 0.0022, 2);
+    }
+  }
+}
+
+function sampleCaveBiomeCached(lx: number, ly: number): 'caverns' | 'moss_grotto' | 'crystal_cathedral' {
+  const gx = lx >> 3;
+  const gy = ly >> 3;
+  const fx = (lx & 7) * 0.125;
+  const fy = (ly & 7) * 0.125;
+  const row0 = gy * BIOME_COARSE_SIZE + gx;
+  const row1 = row0 + BIOME_COARSE_SIZE;
+  const top = BIOME_COARSE[row0] + (BIOME_COARSE[row0 + 1] - BIOME_COARSE[row0]) * fx;
+  const bot = BIOME_COARSE[row1] + (BIOME_COARSE[row1 + 1] - BIOME_COARSE[row1]) * fx;
+  const n = top + (bot - top) * fy;
+  if (n > 0.22) return 'crystal_cathedral';
+  if (n < -0.22) return 'moss_grotto';
+  return 'caverns';
+}
+
+function caveThresholdAt(wy: number, surfY: number): number {
+  const depthBelowSurf = wy - surfY;
+  if (depthBelowSurf < 36) return 10; // Keep immediate topsoil intact
+  if (wy < Y_CAVES_START) {
+    // Taper cave entrances smoothly into the subterranean zone
+    const t = smoothstep(36, Math.max(80, Y_CAVES_START - surfY), depthBelowSurf);
+    return 0.96 - t * 0.15;
+  }
+  if (wy >= Y_DEEP_CORE) return 0.92;
+  return 0.81;
+}
+
+function isCaveAirFromCache(lx: number, ly: number, wy: number, surfY: number): boolean {
+  if (wy < surfY + 36 || wy >= Y_DEEP_CORE) return false;
+  const cx = lx + CAVE_PAD;
+  let val: number;
+  if (ly >= -CAVE_PAD && ly < CHUNK_SIZE + CAVE_PAD) {
+    val = CAVE_CACHE[(ly + CAVE_PAD) * CAVE_STRIDE + cx];
+  } else if (ly < -CAVE_PAD) {
+    const edge = CAVE_CACHE[cx];
+    const inner = CAVE_CACHE[2 * CAVE_STRIDE + cx];
+    val = edge + (edge - inner) * 0.5 * (-CAVE_PAD - ly);
+  } else {
+    const edge = CAVE_CACHE[(CAVE_STRIDE - 1) * CAVE_STRIDE + cx];
+    const inner = CAVE_CACHE[(CAVE_STRIDE - 3) * CAVE_STRIDE + cx];
+    val = edge + (edge - inner) * 0.5 * (ly - (CHUNK_SIZE + CAVE_PAD - 1));
+  }
+  return val > caveThresholdAt(wy, surfY);
+}
+
+/** Exact mathematical early-out for 2-octave FBM > threshold (gain = 0.5, lacunarity = 2.0). */
+function fbm2Exceeds(noise: Noise2D, x: number, y: number, thresh: number): boolean {
+  const n0 = noise.noise2D(x, y);
+  // (n0 + 0.5 * n1) / 1.5 > thresh  =>  since n1 <= 1, n0 must exceed thresh * 1.5 - 0.5
+  if (n0 <= thresh * 1.5 - 0.5) return false;
+  if (n0 > thresh * 1.5 + 0.5) return true;
+  const n1 = noise.noise2D(x * 2, y * 2);
+  return (n0 + 0.5 * n1) * (2 / 3) > thresh;
+}
+
+/** Exact mathematical early-out for 2-octave ridged > threshold (gain = 0.5, lacunarity = 2.0). */
+function ridged2Exceeds(noise: Noise2D, x: number, y: number, thresh: number): boolean {
+  const a0 = 1.0 - Math.abs(noise.noise2D(x, y));
+  const r0 = a0 * a0;
+  // (r0 + 0.5 * r1) / 1.5 > thresh  =>  since r1 <= 1, r0 must exceed thresh * 1.5 - 0.5
+  if (r0 <= thresh * 1.5 - 0.5) return false;
+  if (r0 > thresh * 1.5) return true;
+  const a1 = 1.0 - Math.abs(noise.noise2D(x * 2, y * 2));
+  return (r0 + 0.5 * a1 * a1) * (2 / 3) > thresh;
+}
+
+interface SpaceBody {
+  cx: number;
+  cy: number;
+  radius: number;
+  kind: 'asteroid' | 'comet' | 'moonlet';
+  seedVal: number;
+}
+
+function collectSpaceBodies(seed: number, x0: number, y0: number, x1: number, y1: number): SpaceBody[] {
+  const bodies: SpaceBody[] = [];
+
+  // Asteroids & Comets on 76x76 macro grid
+  const aCell = 76;
+  const agx0 = Math.floor((x0 - 34) / aCell);
+  const agx1 = Math.floor((x1 + 34) / aCell);
+  const agy0 = Math.floor((y0 - 34) / aCell);
+  const agy1 = Math.floor((Math.min(y1, Y_SPACE) + 34) / aCell);
+
+  for (let gy = agy0; gy <= agy1; gy++) {
+    for (let gx = agx0; gx <= agx1; gx++) {
+      const h = hash2D(gx, gy, seed ^ 0x51ace1);
+      const roll = (h & 0xffff) / 65536;
+      if (roll > 0.54) continue;
+      const cx = gx * aCell + 14 + ((h >>> 16) % (aCell - 28));
+      const cy = gy * aCell + 14 + ((hash2D(gx, gy, seed ^ 0x51ace2) >>> 16) % (aCell - 28));
+      if (cy > Y_SPACE - 18) continue;
+      const radius = 9 + ((h >>> 8) % 14);
+      const isComet = ((h >>> 24) & 3) === 0;
+      bodies.push({ cx, cy, radius, kind: isComet ? 'comet' : 'asteroid', seedVal: h });
+    }
+  }
+
+  // Rogue Moonlets on 224x224 macro grid
+  const mCell = 224;
+  const mgx0 = Math.floor((x0 - 68) / mCell);
+  const mgx1 = Math.floor((x1 + 68) / mCell);
+  const mgy0 = Math.floor((y0 - 68) / mCell);
+  const mgy1 = Math.floor((Math.min(y1, Y_SPACE - 80) + 68) / mCell);
+
+  for (let gy = mgy0; gy <= mgy1; gy++) {
+    for (let gx = mgx0; gx <= mgx1; gx++) {
+      const h = hash2D(gx, gy, seed ^ 0x90091e);
+      if (((h & 0xffff) / 65536) > 0.44) continue;
+      const cx = gx * mCell + 48 + ((h >>> 16) % (mCell - 96));
+      const cy = gy * mCell + 48 + ((hash2D(gx, gy, seed ^ 0x90092f) >>> 16) % (mCell - 96));
+      if (cy > Y_SPACE - 60) continue;
+      const radius = 28 + ((h >>> 8) % 24);
+      bodies.push({ cx, cy, radius, kind: 'moonlet', seedVal: h });
+    }
+  }
+
+  return bodies;
+}
+
+interface CoreGeode {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  seedVal: number;
+}
+
+function collectCoreGeodes(seed: number, x0: number, y0: number, x1: number, y1: number): CoreGeode[] {
+  const geodes: CoreGeode[] = [];
+  const gCell = 148;
+  const gx0 = Math.floor((x0 - 44) / gCell);
+  const gx1 = Math.floor((x1 + 44) / gCell);
+  const gy0 = Math.floor((Math.max(y0, Y_DEEP_CORE) - 44) / gCell);
+  const gy1 = Math.floor((y1 + 44) / gCell);
+
+  for (let gy = gy0; gy <= gy1; gy++) {
+    for (let gx = gx0; gx <= gx1; gx++) {
+      const h = hash2D(gx, gy, seed ^ 0x6e0de5);
+      if (((h & 0xffff) / 65536) > 0.34) continue;
+      const cx = gx * gCell + 36 + ((h >>> 16) % (gCell - 72));
+      const cy = gy * gCell + 36 + ((hash2D(gx, gy, seed ^ 0x6e0de6) >>> 16) % (gCell - 72));
+      if (cy < Y_DEEP_CORE + 40) continue;
+      const rx = 18 + ((h >>> 8) % 16);
+      const ry = 14 + ((h >>> 12) % 12);
+      geodes.push({ cx, cy, rx, ry, seedVal: h });
+    }
+  }
+
+  return geodes;
+}
+
+function stampCell(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  wx: number,
+  wy: number,
+  mat: Mat,
+  tempOverride?: number,
+  onlyOverAir = false
+): void {
+  const lx = wx - x0;
+  const ly = wy - y0;
+  if (lx < 0 || lx >= CHUNK_SIZE || ly < 0 || ly >= CHUNK_SIZE) return;
+  const idx = (ly << 7) | lx;
+  if (onlyOverAir && (cells[idx] & 0xff) !== Mat.AIR) return;
+  cells[idx] = makeCell(mat, wx, wy, tempOverride);
+}
+
+function stampOakTree(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  canopyR: number,
+  trunkW: number,
+  woodMat: Mat,
+  withVines: boolean,
+  treeHash: number
+): void {
+  const trunkLeft = tx - (trunkW >> 1);
+
+  // Flared root base & sturdy trunk
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    let flare = 0;
+    if (dy <= 0) flare = 2;
+    else if (dy <= 3) flare = 1;
+    for (let dx = -flare; dx < trunkW + flare; dx++) {
+      stampCell(cells, x0, y0, trunkLeft + dx, wy, woodMat);
+    }
+  }
+
+  // Upper structural boughs branching into the canopy
+  const topY = surfY - height;
+  const branchSpan = Math.round(canopyR * 0.52);
+  for (let b = 0; b <= branchSpan; b++) {
+    const by = topY + Math.round(canopyR * 0.35) - Math.round(b * 0.55);
+    stampCell(cells, x0, y0, tx - b, by, woodMat);
+    stampCell(cells, x0, y0, tx - b, by + 1, woodMat);
+    stampCell(cells, x0, y0, tx + b, by, woodMat);
+    stampCell(cells, x0, y0, tx + b, by + 1, woodMat);
+  }
+
+  // Lush multi-lobed leaf canopy
+  const lobes: Array<[number, number, number]> = [
+    [0, -2, canopyR],
+    [-Math.round(canopyR * 0.62), 2, Math.round(canopyR * 0.72)],
+    [Math.round(canopyR * 0.62), 2, Math.round(canopyR * 0.72)],
+    [0, -Math.round(canopyR * 0.52), Math.round(canopyR * 0.72)],
+    [-Math.round(canopyR * 0.36), -Math.round(canopyR * 0.32), Math.round(canopyR * 0.62)],
+    [Math.round(canopyR * 0.36), -Math.round(canopyR * 0.32), Math.round(canopyR * 0.62)],
+  ];
+
+  for (const [ox, oy, r] of lobes) {
+    const r2 = r * r;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const d2 = dx * dx + dy * dy * 1.22;
+        if (d2 > r2) continue;
+        // Soft natural dithered silhouette at outer rim
+        if (d2 > r2 * 0.78 && (hash2D(tx + ox + dx, topY + oy + dy, treeHash) & 3) === 0) continue;
+        stampCell(cells, x0, y0, tx + ox + dx, topY + oy + dy, Mat.LEAVES, undefined, true);
+      }
+    }
+  }
+
+  // Hanging forest vines descending from lower canopy edges
+  if (withVines) {
+    const span = Math.round(canopyR * 1.15);
+    for (let dx = -span; dx <= span; dx += 3) {
+      const vh = hashInt(tx + dx, treeHash ^ 0x71ae);
+      if ((vh & 7) > 2) continue;
+      const vineLen = 6 + ((vh >>> 3) % 13);
+      const startY = topY + Math.round(canopyR * 0.52);
+      for (let k = 0; k < vineLen; k++) {
+        const wy = startY + k;
+        if (wy >= surfY - 2) break;
+        stampCell(cells, x0, y0, tx + dx, wy, Mat.VINE, undefined, true);
+      }
+    }
+  }
+}
+
+function stampConiferTree(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  trunkW: number,
+  treeHash: number
+): void {
+  // Massive tapered redwood trunk with buttress roots
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    let curW = trunkW;
+    if (dy > height * 0.78) curW = Math.max(2, trunkW - 2);
+    else if (dy > height * 0.55) curW = Math.max(2, trunkW - 1);
+    const left = tx - (curW >> 1);
+    const flare = dy <= 1 ? 2 : dy <= 5 ? 1 : 0;
+    for (let dx = -flare; dx < curW + flare; dx++) {
+      stampCell(cells, x0, y0, left + dx, wy, Mat.SOFTWOOD);
+    }
+  }
+
+  // 6-8 sweeping evergreen bough tiers
+  const tiers = height >= 76 ? 8 : height >= 64 ? 7 : 6;
+  const crownStart = Math.round(height * 0.22);
+  const crownSpan = height - crownStart + 6;
+  const tierStep = crownSpan / tiers;
+
+  for (let tier = 0; tier < tiers; tier++) {
+    const tierBase = crownStart + Math.round(tier * tierStep);
+    const tierH = Math.max(7, Math.round(tierStep * 1.55));
+    const tNorm = tier / (tiers - 1);
+    const maxW = Math.max(4, Math.round((1.15 - tNorm * 0.82) * (height * 0.22)));
+
+    for (let row = 0; row < tierH; row++) {
+      const frac = 1 - row / tierH;
+      const halfW = Math.max(1, Math.round(maxW * frac));
+      const wy = surfY - tierBase - row;
+      for (let dx = -halfW; dx <= halfW; dx++) {
+        // Subtle sweeping bough droop at outer tips
+        const droop = Math.abs(dx) > halfW * 0.65 && row < 3 ? 1 : 0;
+        if (Math.abs(dx) === halfW && (hash2D(tx + dx, wy, treeHash) & 3) === 0) continue;
+        stampCell(cells, x0, y0, tx + dx, wy + droop, Mat.LEAVES, undefined, true);
+      }
+    }
+  }
+
+  // Pointed spire tip
+  const spireBase = surfY - height - 3;
+  for (let k = 0; k < 5; k++) {
+    const hw = k < 2 ? 1 : 0;
+    for (let dx = -hw; dx <= hw; dx++) {
+      stampCell(cells, x0, y0, tx + dx, spireBase - k, Mat.LEAVES, undefined, true);
+    }
+  }
+
+  // Hanging vines from lowest bough on tall redwoods
+  if ((treeHash & 3) === 0) {
+    const baseY = surfY - crownStart + 2;
+    for (const side of [-8, -4, 4, 8]) {
+      const len = 6 + ((hashInt(tx + side, treeHash) >>> 2) % 10);
+      for (let k = 0; k < len; k++) {
+        if (baseY + k >= surfY - 2) break;
+        stampCell(cells, x0, y0, tx + side, baseY + k, Mat.VINE, undefined, true);
+      }
+    }
+  }
+}
+
+function stampOasisPalm(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  lean: number
+): void {
+  let topX = tx;
+  const topY = surfY - height;
+  // Curved 2px trunk with small root base
+  for (let dy = -1; dy < height; dy++) {
+    const t = Math.max(0, dy / height);
+    const bend = Math.round(lean * t * t * 7);
+    topX = tx + bend;
+    stampCell(cells, x0, y0, topX, surfY - 1 - dy, Mat.SOFTWOOD);
+    stampCell(cells, x0, y0, topX + 1, surfY - 1 - dy, Mat.SOFTWOOD);
+    if (dy <= 1) {
+      stampCell(cells, x0, y0, topX - 1, surfY - 1 - dy, Mat.SOFTWOOD);
+    }
+  }
+  // Sweeping pixel fronds (dx = -10..10)
+  for (let dx = -10; dx <= 10; dx++) {
+    const adx = Math.abs(dx);
+    const mainDroop = Math.floor((dx * dx) / 14);
+    stampCell(cells, x0, y0, topX + dx, topY + mainDroop, Mat.LEAVES, undefined, true);
+    if (adx <= 9) {
+      stampCell(cells, x0, y0, topX + dx, topY + 1 + Math.floor((dx * dx) / 16), Mat.LEAVES, undefined, true);
+    }
+    if (adx <= 8) {
+      const upperArch = Math.floor((dx * dx) / 18) - 2;
+      stampCell(cells, x0, y0, topX + dx, topY + upperArch, Mat.LEAVES, undefined, true);
+    }
+    if (adx <= 5) {
+      stampCell(cells, x0, y0, topX + dx, topY - 3 + Math.floor((dx * dx) / 12), Mat.LEAVES, undefined, true);
+    }
+  }
+}
+
+function stampThermalVent(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  vx: number,
+  surfY: number,
+  height: number
+): void {
+  for (let dy = -3; dy < height; dy++) {
+    const wy = surfY - dy;
+    const t = Math.max(0, dy / height);
+    const halfW = Math.max(2, Math.round(5.5 - t * 3.5));
+    for (let dx = -halfW; dx <= halfW; dx++) {
+      if (Math.abs(dx) <= 1 && dy < height - 1) {
+        stampCell(cells, x0, y0, vx + dx, wy, Mat.MAGMA, 1350);
+      } else {
+        stampCell(cells, x0, y0, vx + dx, wy, Mat.BASALT, 180);
+      }
+    }
+  }
+}
+
+function stampMeadowBoulder(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  bx: number,
+  surfY: number,
+  rx: number,
+  ry: number,
+  bHash: number
+): void {
+  for (let dy = -ry; dy <= 2; dy++) {
+    for (let dx = -rx; dx <= rx; dx++) {
+      const nx = dx / rx;
+      const ny = dy / ry;
+      const d2 = nx * nx + ny * ny;
+      if (d2 > 1.05) continue;
+      if (d2 > 0.8 && (hash2D(bx + dx, surfY + dy, bHash) & 3) === 0) continue;
+      const mat = dy === -ry && (hash2D(bx + dx, surfY + dy, bHash ^ 0x405) & 3) === 0 ? Mat.GRASS : Mat.GRANITE;
+      stampCell(cells, x0, y0, bx + dx, surfY + dy, mat);
+    }
+  }
+}
+
+function stampFallenLog(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  lxStart: number,
+  surfY: number,
+  length: number,
+  logHash: number
+): void {
+  const woodMat = (logHash & 1) === 0 ? Mat.HARDWOOD : Mat.SOFTWOOD;
+  for (let i = 0; i < length; i++) {
+    const wx = lxStart + i;
+    stampCell(cells, x0, y0, wx, surfY - 1, woodMat);
+    stampCell(cells, x0, y0, wx, surfY - 2, woodMat);
+    if (i > 1 && i < length - 2 && (hashInt(wx, logHash ^ 0x9055) & 3) === 0) {
+      const topMat = (hashInt(wx, logHash ^ 0x123) & 7) === 0 ? Mat.GLOWING_MOSS : Mat.LEAVES;
+      stampCell(cells, x0, y0, wx, surfY - 3, topMat, undefined, true);
+    }
+  }
+}
+
+function stampSubmergedPillar(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  px: number,
+  surfY: number,
+  height: number,
+  halfW: number,
+  pHash: number
+): void {
+  for (let dy = -3; dy < height; dy++) {
+    const wy = surfY - dy;
+    // Stepped ancient pedestal base and weathered upper shaft
+    const w = dy <= 2 ? halfW + 1 : halfW;
+    for (let dx = -w; dx <= w; dx++) {
+      // Weathered jagged broken top crown
+      if (dy >= height - 4) {
+        const edgeChip = (hash2D(px + dx, wy, pHash) & 3) === 0;
+        if (edgeChip && Math.abs(dx) >= w - 1) continue;
+      }
+      // Subtle erosion pits along column face
+      if (dy > 3 && Math.abs(dx) === w && (hash2D(px + dx, wy, pHash ^ 0x77) & 7) === 0) continue;
+      const mat = ((dy >> 2) & 1) === 0 ? Mat.SANDSTONE : Mat.GRANITE;
+      stampCell(cells, x0, y0, px + dx, wy, mat, 16);
+    }
+  }
+  // Clinging kelp tuft on pillar flank
+  const kelpSide = (pHash & 1) === 0 ? -(halfW + 1) : halfW + 1;
+  const kelpLen = 5 + ((pHash >>> 5) % 8);
+  for (let k = 1; k <= kelpLen; k++) {
+    stampCell(cells, x0, y0, px + kelpSide, surfY - k, Mat.KELP, 16, true);
+  }
+}
+
+// Crisp 2px-thick A-frame tent roof height profile indexed by |wx - 17| (0..7)
+const TENT_ROOF_DY = [11, 10, 9, 8, 7, 5, 4, 2] as const;
+
+function stampSpawnCampsite(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  campY: number
+): void {
+  // 1. Guarantee crystal-clear open Mat.AIR headroom directly above the campfire (wx = -6..+6, wy = campY-28..campY-5)
+  //    plus clear the campfire footprint down to campY - 1 so no stray flora intrudes.
+  for (let wy = campY - 28; wy <= campY - 1; wy++) {
+    for (let wx = -6; wx <= 6; wx++) {
+      stampCell(cells, x0, y0, wx, wy, Mat.AIR, 20);
+    }
+  }
+
+  // Solid heat-safe ground & hearth ring stones (wx = -4..+4)
+  for (let wx = -4; wx <= 4; wx++) {
+    stampCell(cells, x0, y0, wx, campY + 1, Mat.TOPSOIL, 24);
+  }
+  for (let wx = -2; wx <= 2; wx++) {
+    stampCell(cells, x0, y0, wx, campY, Mat.BASALT, 85);
+  }
+
+  // Hearth ring stones (GRANITE / BASALT) at wx = -4, -3, +3, +4 (wy = campY - 1 and campY)
+  stampCell(cells, x0, y0, -4, campY - 1, Mat.GRANITE, 45);
+  stampCell(cells, x0, y0, -4, campY, Mat.BASALT, 45);
+  stampCell(cells, x0, y0, -3, campY - 1, Mat.BASALT, 70);
+  stampCell(cells, x0, y0, -3, campY, Mat.GRANITE, 60);
+  stampCell(cells, x0, y0, 3, campY - 1, Mat.BASALT, 70);
+  stampCell(cells, x0, y0, 3, campY, Mat.GRANITE, 60);
+  stampCell(cells, x0, y0, 4, campY - 1, Mat.GRANITE, 45);
+  stampCell(cells, x0, y0, 4, campY, Mat.BASALT, 45);
+
+  // Crossed base logs (Mat.HARDWOOD) at wx = -2..+2, wy = campY - 1
+  for (let wx = -2; wx <= 2; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 1, Mat.HARDWOOD, 140);
+  }
+
+  // Initial cozy flames (Mat.FIRE, 650°C) at wx = -1..+1, wy = campY - 3..-4
+  for (let wx = -1; wx <= 1; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 3, Mat.FIRE, 650);
+    stampCell(cells, x0, y0, wx, campY - 4, Mat.FIRE, 650);
+  }
+
+  // Glowing warm campfire embers (Mat.EMBER, 420°C) at wx = -2..+2, wy = campY - 2 and center wx = 0, wy = campY - 3
+  for (let wx = -2; wx <= 2; wx++) {
+    stampCell(cells, x0, y0, wx, campY - 2, Mat.EMBER, 420);
+  }
+  stampCell(cells, x0, y0, 0, campY - 3, Mat.EMBER, 420);
+
+  // 2. Cozy Pixel-Art A-Frame Tent (wx = +10..+24, at campY)
+  // Clear tent envelope first so interior is hollow open air
+  for (let wy = campY - 14; wy <= campY - 1; wy++) {
+    for (let wx = 9; wx <= 25; wx++) {
+      stampCell(cells, x0, y0, wx, wy, Mat.AIR, 20);
+    }
+  }
+
+  // Flat grass/dirt floor under the tent (wx = +10..+24, wy = campY)
+  for (let wx = 10; wx <= 24; wx++) {
+    const floorMat = wx === 10 || wx === 24 ? Mat.GRASS : Mat.TOPSOIL;
+    stampCell(cells, x0, y0, wx, campY, floorMat, 20);
+    stampCell(cells, x0, y0, wx, campY + 1, Mat.TOPSOIL, 20);
+  }
+
+  // Vertical center ridge pole (Mat.SOFTWOOD) at wx = +17, wy = campY - 1 .. campY - 11
+  for (let wy = campY - 11; wy <= campY - 1; wy++) {
+    stampCell(cells, x0, y0, 17, wy, Mat.SOFTWOOD, 20);
+  }
+
+  // Pitched triangular A-frame crimson canvas roof (Mat.TENT_CLOTH), 2px thick diagonal walls
+  // Sloping cleanly from (10, campY - 1) up to peak (17, campY - 11) and down to (24, campY - 1)
+  for (let dx = -7; dx <= 7; dx++) {
+    const wx = 17 + dx;
+    const adx = Math.abs(dx);
+    const outerDy = TENT_ROOF_DY[adx];
+    if (adx === 0) {
+      // Peak crimson canvas cap directly over ridge pole
+      stampCell(cells, x0, y0, wx, campY - outerDy, Mat.TENT_CLOTH, 20);
+      stampCell(cells, x0, y0, wx, campY - outerDy - 1, Mat.TENT_CLOTH, 20);
+    } else if (adx < 7) {
+      stampCell(cells, x0, y0, wx, campY - outerDy, Mat.TENT_CLOTH, 20);
+      stampCell(cells, x0, y0, wx, campY - outerDy + 1, Mat.TENT_CLOTH, 20);
+    } else {
+      // Base eaves at wx = 10 & wx = 24 right above the timber stakes
+      stampCell(cells, x0, y0, wx, campY - 2, Mat.TENT_CLOTH, 20);
+    }
+  }
+
+  // Close rear right flap (wx = 23) while keeping campfire-facing left entrance (wx = 11..13) an arched doorway
+  stampCell(cells, x0, y0, 23, campY - 2, Mat.TENT_CLOTH, 20);
+  stampCell(cells, x0, y0, 23, campY - 1, Mat.TENT_CLOTH, 20);
+
+  // Timber base stakes (Mat.HARDWOOD) at wx = +10 and wx = +24 (wy = campY - 1)
+  stampCell(cells, x0, y0, 10, campY - 1, Mat.HARDWOOD, 20);
+  stampCell(cells, x0, y0, 24, campY - 1, Mat.HARDWOOD, 20);
+
+  // Small warm glowing lantern (Mat.EMBER / Mat.QUARTZ at 120°C) hanging at (13, campY - 5) by the tent entrance
+  stampCell(cells, x0, y0, 13, campY - 5, Mat.EMBER, 120);
+  stampCell(cells, x0, y0, 13, campY - 4, Mat.QUARTZ, 120);
+}
+
+export function generateChunk(seed: number, cx: number, cy: number): Uint32Array {
+  const ctx = getSeedContext(seed);
+  const cells = new Uint32Array(CHUNK_CELLS);
+
+  const x0 = cx * CHUNK_SIZE;
+  const y0 = cy * CHUNK_SIZE;
+  const x1 = x0 + CHUNK_SIZE - 1;
+  const y1 = y0 + CHUNK_SIZE - 1;
+
+  // Pre-fill ambient air for entire chunk
+  for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+    const airCell = packCell(Mat.AIR, ambientAirTemp(y0 + ly), 0);
+    const rowOff = ly << 7;
+    cells.fill(airCell, rowOff, rowOff + CHUNK_SIZE);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. OUTER SPACE (wy < Y_SPACE) & EXOSPHERE TRANSITION
+  // ---------------------------------------------------------------------------
+  if (y0 < Y_SPACE + 64) {
+    const bodies = collectSpaceBodies(seed, x0, y0, x1, y1);
+    const spaceMaxLy = Math.min(CHUNK_SIZE, Y_SPACE + 64 - y0);
+
+    for (let ly = 0; ly < spaceMaxLy; ly++) {
+      const wy = y0 + ly;
+      const rowOff = ly << 7;
+
+      // Ambient space dust wisps in asteroid belts
+      if (wy < Y_SPACE + 32) {
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const wx = x0 + lx;
+          const beltBand = Math.sin(wy * 0.008 + ctx.space.noise2D(wx * 0.002, 0) * 2.0);
+          if (beltBand > 0.25) {
+            const dust = ctx.space.fbm(wx * 0.028, wy * 0.028, 2);
+            if (dust > 0.62) {
+              cells[rowOff | lx] = makeCell(Mat.SPACE_DUST, wx, wy);
+            }
+          }
+        }
+      }
+    }
+
+    // Stamp space bodies (asteroids, comets, rogue moonlets + dust halos)
+    for (const b of bodies) {
+      const haloR = b.kind === 'moonlet' ? b.radius + 11 : b.radius + 6;
+      const bx0 = Math.max(x0, b.cx - haloR);
+      const bx1 = Math.min(x1, b.cx + haloR);
+      const by0 = Math.max(y0, b.cy - haloR);
+      const by1 = Math.min(y1, b.cy + haloR);
+
+      for (let wy = by0; wy <= by1; wy++) {
+        const ly = wy - y0;
+        const rowOff = ly << 7;
+        const dy = wy - b.cy;
+        for (let wx = bx0; wx <= bx1; wx++) {
+          const lx = wx - x0;
+          const dx = wx - b.cx;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const crag = ctx.space.noise2D(wx * 0.08 + (b.seedVal & 63), wy * 0.08) * (b.radius * 0.22);
+          const effR = b.radius + crag;
+
+          if (dist <= effR) {
+            if (b.kind === 'comet') {
+              const coreMat = dist < effR * 0.35 && (hash2D(wx, wy, b.seedVal) & 7) === 0
+                ? Mat.ASTEROID
+                : Mat.COMET_ICE;
+              cells[rowOff | lx] = makeCell(coreMat, wx, wy);
+            } else if (b.kind === 'moonlet') {
+              // Carve small top-rim impact crater
+              const craterDx = dx - b.radius * 0.25;
+              const craterDy = dy + b.radius * 0.72;
+              if (craterDx * craterDx + craterDy * craterDy < (b.radius * 0.32) ** 2) continue;
+
+              let mat = Mat.ASTEROID;
+              if (dist < effR * 0.52) mat = Mat.BASALT;
+              else if (ctx.ore.noise2D(wx * 0.12, wy * 0.12) > 0.64) mat = Mat.IRON;
+              cells[rowOff | lx] = makeCell(mat, wx, wy, -135);
+            } else {
+              let mat = Mat.ASTEROID;
+              const vein = ctx.ore.noise2D(wx * 0.15, wy * 0.15);
+              if (vein > 0.68) mat = Mat.IRON;
+              else if (vein < -0.74) mat = Mat.GOLD;
+              cells[rowOff | lx] = makeCell(mat, wx, wy);
+            }
+          } else if (dist <= effR + (b.kind === 'moonlet' ? 9 : 5)) {
+            // Luminous Space Dust halo & comet tail
+            const isHalo = (hash2D(wx, wy, b.seedVal) & 7) === 0;
+            const isCometTail = b.kind === 'comet' && dx > 0 && Math.abs(dy) < b.radius * 0.65 && (hash2D(wx, wy, b.seedVal) & 3) === 0;
+            if ((isHalo || isCometTail) && (cells[rowOff | lx] & 0xff) === Mat.AIR) {
+              cells[rowOff | lx] = makeCell(Mat.SPACE_DUST, wx, wy);
+            }
+          }
+        }
+      }
+    }
+
+    // Early stratum fast-path: pure space chunks skip troposphere & surface weights completely
+    if (y1 < Y_SPACE) {
+      return cells;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. TROPOSPHERE CLOUD BANKS (Y_EXOSPHERE .. -220)
+  // ---------------------------------------------------------------------------
+  if (y1 >= Y_EXOSPHERE && y0 <= -220) {
+    const lyStart = Math.max(0, Y_EXOSPHERE - y0);
+    const lyEnd = Math.min(CHUNK_SIZE - 1, -220 - y0);
+
+    for (let ly = lyStart; ly <= lyEnd; ly++) {
+      const wy = y0 + ly;
+      // Altitude envelope peaking around wy = -560 inside Y_EXOSPHERE..-350
+      const env =
+        smoothstep(Y_EXOSPHERE, -700, wy) * (1 - smoothstep(-400, -220, wy));
+      if (env <= 0.05) continue;
+
+      const rowOff = ly << 7;
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const wx = x0 + lx;
+        const n = ctx.cloud.fbm(wx * 0.009, wy * 0.032, 3);
+        // Flat-bottomed puff layering
+        const puff = n * 0.5 + 0.5;
+        if (puff * env > 0.58) {
+          cells[rowOff | lx] = makeCell(Mat.CLOUD, wx, wy);
+        }
+      }
+    }
+  }
+
+  // Early exit if completely above all terrain & towering surface features
+  if (y1 < -310) {
+    return cells;
+  }
+
+  // Precompute column surface heights & biomes for this chunk
+  const surfYs = new Int32Array(CHUNK_SIZE);
+  const surfBiomes: SurfaceBiome[] = new Array(CHUNK_SIZE);
+  let minSurfY = 1e9;
+  let maxSurfY = -1e9;
+
+  for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+    const wx = x0 + lx;
+    const w = computeSurfaceWeights(ctx, wx);
+    const sy = computeSurfaceYFromContext(ctx, wx, w);
+    surfYs[lx] = sy;
+    surfBiomes[lx] = w.dominant;
+    if (sy < minSurfY) minSurfY = sy;
+    if (sy > maxSurfY) maxSurfY = sy;
+  }
+
+  // Early stratum fast-path: pure open-sky chunks return pre-filled ambient air immediately (< 0.1ms)
+  if (y0 >= Y_TROPOSPHERE && y1 < minSurfY - 116 && y1 < Y_SEA_LEVEL - 4) {
+    return cells;
+  }
+
+  // Shallow surface-only fast-path: skip caves, oil, natural gas, and ore noise completely
+  const hasSubterranean = y1 >= minSurfY + 34 && y0 < Y_DEEP_CORE;
+  if (hasSubterranean) {
+    fillCaveCache(ctx, seed, x0, y0);
+    if (y1 >= Y_CAVES_START) {
+      fillCaveBiomeCache(ctx, x0, y0);
+    }
+  }
+
+  // Precompute per-column geological strata warp & subterranean aquifer levels ONCE per chunk
+  const strataWarp = new Int32Array(CHUNK_SIZE);
+  const aquiferLevel = new Int32Array(CHUNK_SIZE);
+  const aquiferZone = new Float32Array(CHUNK_SIZE);
+  if (hasSubterranean || y1 >= minSurfY) {
+    for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+      const wx = x0 + lx;
+      strataWarp[lx] = Math.round(
+        ctx.terrainA.noise2D(wx * 0.008, 12.3) * 26 + ctx.terrainB.noise2D(wx * 0.024, -8.1) * 7
+      );
+      if (hasSubterranean) {
+        aquiferLevel[lx] = 112 + Math.round(ctx.oil.noise2D(wx * 0.008, 2.5) * 14);
+        aquiferZone[lx] = ctx.moisture.noise2D(wx * 0.004, 8.1);
+      }
+    }
+  }
+
+  // Pre-collect core geodes if chunk overlaps deep core
+  const geodes = y1 >= Y_DEEP_CORE - 32 ? collectCoreGeodes(seed, x0, y0, x1, y1) : [];
+
+  // ---------------------------------------------------------------------------
+  // 3, 4, 5. SURFACE, SUBTERRANEAN CAVES, AND MANTLE / DEEP CORE
+  // ---------------------------------------------------------------------------
+  for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+    const wy = y0 + ly;
+    const rowOff = ly << 7;
+    const caveRowOff = (ly + CAVE_PAD) * CAVE_STRIDE + CAVE_PAD;
+
+    for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+      const wx = x0 + lx;
+      const sy = surfYs[lx];
+      const biome = surfBiomes[lx];
+
+      // --- Above solid terrain ---
+      if (wy < sy) {
+        // Ocean water column up to Y_SEA_LEVEL
+        if (biome === 'ocean' && wy >= Y_SEA_LEVEL) {
+          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 16);
+          continue;
+        }
+        // Meadow natural ponds & streams (strictly outside spawn clearing)
+        if (biome === 'meadow' && Math.abs(wx) > 40 && sy > Y_SEA_LEVEL - 6 && wy >= Y_SEA_LEVEL - 6) {
+          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 18);
+          continue;
+        }
+        // Canyon desert oasis pools
+        if (biome === 'canyon_desert' && sy > Y_SEA_LEVEL - 4 && wy >= Y_SEA_LEVEL - 4) {
+          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 22);
+          continue;
+        }
+        // Alpine glacier frozen basins on mid-altitude bowls
+        if (biome === 'alpine_glacier' && sy > -42 && wy >= -42) {
+          const isIceCap = wy < -37;
+          cells[rowOff | lx] = makeCell(isIceCap ? Mat.ICE : Mat.WATER, wx, wy, isIceCap ? -14 : 4);
+          continue;
+        }
+        continue;
+      }
+
+      // --- 5. MANTLE & DEEP CORE (wy >= Y_DEEP_CORE = 1600) ---
+      if (wy >= Y_DEEP_CORE) {
+        const coreDepth = wy - Y_DEEP_CORE;
+
+        // Glowing magma rivers & vertical geothermal vents (1350°C)
+        const isRiver = ridged2Exceeds(ctx.core, wx * 0.008, wy * 0.011, 0.76);
+        const isVent = !isRiver && ridged2Exceeds(ctx.core, wx * 0.014, wy * 0.003, 0.87);
+        if (isRiver || isVent) {
+          // Vaulted superheated air headspace above magma rivers
+          const upperCheck =
+            isRiver &&
+            (hash2D(wx, wy, seed) & 3) !== 0 &&
+            !ridged2Exceeds(ctx.core, wx * 0.008, (wy - 4) * 0.011, 0.76);
+          if (upperCheck && !isVent) {
+            cells[rowOff | lx] = makeCell(Mat.AIR, wx, wy, 420);
+          } else {
+            cells[rowOff | lx] = makeCell(Mat.MAGMA, wx, wy, 1350);
+          }
+          continue;
+        }
+
+        const rockSwirl = ctx.core.fbm(wx * 0.018, wy * 0.018, 3);
+        const bedrockProb = smoothstep(180, 680, coreDepth);
+        let mat: Mat;
+        if (bedrockProb > 0.2 && rockSwirl + bedrockProb * 0.75 > 0.85) {
+          mat = Mat.BEDROCK;
+        } else if (rockSwirl < -0.18) {
+          mat = Mat.OBSIDIAN;
+        } else {
+          mat = Mat.BASALT;
+        }
+
+        // Deep ore flecks
+        if (mat !== Mat.BEDROCK && ctx.ore.noise2D(wx * 0.06, wy * 0.06) > 0.75) {
+          mat = Mat.GOLD;
+        }
+
+        const rockTemp = Math.min(480, 120 + coreDepth * 0.25);
+        cells[rowOff | lx] = makeCell(mat, wx, wy, rockTemp);
+        continue;
+      }
+
+      // --- 4. SUBTERRANEAN CAVES (tapering below surface, full from Y_CAVES_START = 280) ---
+      const depth = wy - sy;
+      let caveVal = 0;
+      let caveThresh = 10;
+
+      if (hasSubterranean && depth >= 36) {
+        caveThresh = caveThresholdAt(wy, sy);
+        caveVal = CAVE_CACHE[caveRowOff + lx];
+
+        if (caveVal > caveThresh) {
+          const subBiome = wy >= Y_CAVES_START ? sampleCaveBiomeCached(lx, ly) : 'caverns';
+
+          // Stalactites & stalagmites (reading directly from CAVE_CACHE, zero noise loops)
+          if (caveVal < caveThresh + 0.11) {
+            const stalHash = hashInt(wx, seed ^ 0x57a1ac);
+            const stalLen = (stalHash & 7) < 2 ? 3 + ((stalHash >>> 3) % 8) : 0;
+            if (stalLen > 0) {
+              let hitCeiling = false;
+              for (let k = 1; k <= stalLen; k++) {
+                if (!isCaveAirFromCache(lx, ly - k, wy - k, sy)) {
+                  hitCeiling = true;
+                  break;
+                }
+              }
+              if (hitCeiling) {
+                const stalMat = wy < 560 && (stalHash & 8) !== 0 ? Mat.SANDSTONE : Mat.GRANITE;
+                cells[rowOff | lx] = makeCell(stalMat, wx, wy);
+                continue;
+              }
+
+              const migHash = hashInt(wx, seed ^ 0x57a1a9);
+              const migLen = (migHash & 7) < 2 ? 3 + ((migHash >>> 3) % 7) : 0;
+              if (migLen > 0) {
+                let hitFloor = false;
+                for (let k = 1; k <= migLen; k++) {
+                  if (!isCaveAirFromCache(lx, ly + k, wy + k, sy)) {
+                    hitFloor = true;
+                    break;
+                  }
+                }
+                if (hitFloor) {
+                  const migMat = wy < 560 && (migHash & 8) !== 0 ? Mat.SANDSTONE : Mat.GRANITE;
+                  cells[rowOff | lx] = makeCell(migMat, wx, wy);
+                  continue;
+                }
+              }
+            }
+          }
+
+          // Moss Grotto: glowing moss ceilings/walls, hanging vines, & underground aquifers
+          if (subBiome === 'moss_grotto') {
+            if (caveVal < caveThresh + 0.065) {
+              const adjCeiling = !isCaveAirFromCache(lx, ly - 1, wy - 1, sy);
+              const adjWall =
+                !adjCeiling &&
+                (!isCaveAirFromCache(lx - 1, ly, wy, sy) || !isCaveAirFromCache(lx + 1, ly, wy, sy));
+              if (adjCeiling || (adjWall && (hash2D(wx, wy, seed) & 3) < 2)) {
+                cells[rowOff | lx] = makeCell(Mat.GLOWING_MOSS, wx, wy);
+                continue;
+              }
+              // Glowing moss drape (2nd cell from ceiling)
+              if (!isCaveAirFromCache(lx, ly - 2, wy - 2, sy) && (hashInt(wx, seed ^ 0x4055) & 3) === 0) {
+                cells[rowOff | lx] = makeCell(Mat.GLOWING_MOSS, wx, wy);
+                continue;
+              }
+            } else if (caveVal < caveThresh + 0.095) {
+              // Hanging subterranean vines from grotto ceilings
+              const vh = hashInt(wx, seed ^ 0x91ae);
+              if ((vh & 7) === 0) {
+                const vLen = 3 + ((vh >>> 3) % 6);
+                let ceilingAbove = false;
+                for (let k = 1; k <= vLen; k++) {
+                  if (!isCaveAirFromCache(lx, ly - k, wy - k, sy)) {
+                    ceilingAbove = true;
+                    break;
+                  }
+                }
+                if (ceilingAbove) {
+                  cells[rowOff | lx] = makeCell(Mat.VINE, wx, wy);
+                  continue;
+                }
+              }
+            }
+            // Underground water pools in lower basins of grotto chambers
+            if (((wy % 148) + 148) % 148 > aquiferLevel[lx]) {
+              cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 15);
+              continue;
+            }
+          } else if (subBiome === 'crystal_cathedral') {
+            // Bold quartz crystal clusters protruding from cave walls/floors/ceilings
+            if (caveVal < caveThresh + 0.068) {
+              if (ridged2Exceeds(ctx.ore, wx * 0.068, wy * 0.068, 0.65)) {
+                cells[rowOff | lx] = makeCell(Mat.QUARTZ, wx, wy);
+                continue;
+              }
+            }
+          } else if (wy >= Y_CAVES_START + 40 && wy < 1160 && aquiferZone[lx] > 0.16) {
+            // Underground aquifers nestled in lower cavern floors
+            if (((wy % 164) + 164) % 164 > aquiferLevel[lx] + 24) {
+              cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 14);
+              continue;
+            }
+          }
+
+          // Otherwise open cave air
+          continue;
+        }
+      }
+
+      // --- 3. SOLID SURFACE & SUBTERRANEAN ROCK ---
+      if (!hasSubterranean || (wy < Y_CAVES_START && depth < 42)) {
+        let mat: Mat = Mat.GRANITE;
+        let tempOverride: number | undefined;
+
+        if (biome === 'meadow') {
+          if (Math.abs(wx) > 40 && sy > Y_SEA_LEVEL - 6) {
+            mat = depth < 3 ? Mat.WET_SAND : depth < 6 ? Mat.SAND : depth < 11 ? Mat.MUD : Mat.GRANITE;
+          } else if (Math.abs(wx) > 40 && sy >= Y_SEA_LEVEL - 8 && sy <= Y_SEA_LEVEL - 6) {
+            mat = depth < 2 ? Mat.SAND : depth < 5 ? Mat.WET_SAND : depth < 12 ? Mat.TOPSOIL : Mat.GRANITE;
+          } else if (depth < 2) {
+            mat = Mat.GRASS;
+          } else if (depth < 12) {
+            mat = Mat.TOPSOIL;
+          } else if (depth < 18) {
+            mat = (hash2D(wx, wy, seed) & 3) === 0 ? Mat.GRAVEL : Mat.TOPSOIL;
+          } else {
+            // Upper sedimentary band hint below topsoil
+            const bandY = wy + strataWarp[lx];
+            mat = ((bandY >> 4) & 3) === 1 ? Mat.SANDSTONE : Mat.GRANITE;
+          }
+        } else if (biome === 'forest') {
+          if (depth < 2) {
+            mat = Mat.GRASS;
+          } else if (depth < 14) {
+            mat = Mat.TOPSOIL;
+          } else if (depth < 20) {
+            mat = Mat.GRAVEL;
+          }
+        } else if (biome === 'canyon_desert') {
+          if (sy > Y_SEA_LEVEL - 4) {
+            mat = depth < 5 ? Mat.WET_SAND : Mat.SANDSTONE;
+          } else if (depth < 5) {
+            // Flat mesa tops & valleys carry golden sand dunes; steep cliff faces expose stratified sandstone
+            const neighborSlope = Math.abs(surfYs[Math.min(CHUNK_SIZE - 1, lx + 1)] - sy);
+            mat = neighborSlope <= 1 ? Mat.SAND : Mat.SANDSTONE;
+          } else if (depth < 36) {
+            const bandY = wy + strataWarp[lx];
+            mat = ((bandY >> 3) & 7) === 3 ? Mat.GRANITE : Mat.SANDSTONE;
+          }
+        } else if (biome === 'alpine_glacier') {
+          if (sy < -10 && depth < 8) {
+            mat = Mat.SNOW;
+            tempOverride = -8;
+          } else if (sy < -10 && depth < 13 && (hash2D(wx, wy, seed) & 3) === 0) {
+            mat = Mat.ICE;
+            tempOverride = -14;
+          } else {
+            mat = Mat.GRANITE;
+            if (sy < -10) tempOverride = -6;
+          }
+        } else if (biome === 'ocean') {
+          if (depth < 6) {
+            mat = Mat.WET_SAND;
+            tempOverride = 16;
+          } else if (depth < 14) {
+            mat = Mat.SAND;
+            tempOverride = 16;
+          } else if (depth < 24) {
+            mat = Mat.SANDSTONE;
+          }
+        }
+
+        cells[rowOff | lx] = makeCell(mat, wx, wy, tempOverride);
+        continue;
+      }
+
+      // --- Solid subterranean host rock: Layered horizontal-warped geological strata ---
+      const bandY = wy + strataWarp[lx];
+      const bandIdx = (((bandY >> 4) % 12) + 12) % 12;
+      let mat: Mat = Mat.GRANITE;
+      if (wy < 360) {
+        if (bandIdx === 2 || bandIdx === 3 || bandIdx === 8 || bandIdx === 9) {
+          mat = Mat.SANDSTONE;
+        } else if (bandIdx === 4 && (bandY & 15) < 7) {
+          mat = Mat.GRAVEL;
+        }
+      } else if (wy < 1050) {
+        if (bandIdx === 3 || bandIdx === 4) {
+          mat = Mat.SANDSTONE;
+        } else if (bandIdx === 8 || bandIdx === 11) {
+          mat = Mat.BASALT;
+        } else if (bandIdx === 7 && (bandY & 15) < 7) {
+          mat = Mat.GRAVEL;
+        }
+      } else {
+        if (bandIdx === 2 || bandIdx === 5 || bandIdx === 11) {
+          mat = Mat.GRANITE;
+        } else if (bandIdx === 8 && (bandY & 15) < 6) {
+          mat = Mat.GRAVEL;
+        } else {
+          mat = Mat.BASALT;
+        }
+      }
+
+      // Geothermal feeder chimneys rising slightly above Y_DEEP_CORE
+      if (wy > 1440 && ridged2Exceeds(ctx.core, wx * 0.014, wy * 0.003, 0.89)) {
+        cells[rowOff | lx] = makeCell(Mat.MAGMA, wx, wy, 1350);
+        continue;
+      }
+
+      // Oil & Natural Gas pockets in subterranean strata (340..1460)
+      if (wy >= 340 && wy <= 1460) {
+        if (fbm2Exceeds(ctx.oil, wx * 0.019, wy * 0.022, 0.62)) {
+          cells[rowOff | lx] = makeCell(Mat.OIL, wx, wy);
+          continue;
+        }
+        if (fbm2Exceeds(ctx.oil, wx * 0.021 + 53.1, wy * 0.024 - 41.7, 0.64)) {
+          cells[rowOff | lx] = makeCell(Mat.NATURAL_GAS, wx, wy);
+          continue;
+        }
+      }
+
+      // Ore veins: Copper, Iron, Gold
+      if (wy >= 160) {
+        if (ridged2Exceeds(ctx.ore, wx * 0.042, wy * 0.042, 0.86)) {
+          mat = Mat.IRON;
+        } else if (wy <= 1100 && ridged2Exceeds(ctx.ore, wx * 0.046 + 19.3, wy * 0.046 - 11.7, 0.87)) {
+          mat = Mat.COPPER;
+        } else if (wy >= 650 && ridged2Exceeds(ctx.ore, wx * 0.052 - 37.2, wy * 0.052 + 29.4, 0.895)) {
+          mat = Mat.GOLD;
+        }
+      }
+
+      // Moss grotto wall moss & crystal cathedral wall quartz
+      if (wy >= Y_CAVES_START && caveVal > caveThresh - 0.045) {
+        const subBiome = sampleCaveBiomeCached(lx, ly);
+        if (subBiome === 'crystal_cathedral' && ctx.ore.noise2D(wx * 0.09, wy * 0.09) > 0.35) {
+          mat = Mat.QUARTZ;
+        } else if (subBiome === 'moss_grotto' && ctx.ore.noise2D(wx * 0.08, wy * 0.08) > 0.45) {
+          mat = Mat.GLOWING_MOSS;
+        }
+      }
+
+      cells[rowOff | lx] = makeCell(mat, wx, wy);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // GIANT QUARTZ GEODES IN DEEP CORE (seamless across chunk boundaries)
+  // ---------------------------------------------------------------------------
+  for (const g of geodes) {
+    const gx0 = Math.max(x0, g.cx - g.rx - 4);
+    const gx1 = Math.min(x1, g.cx + g.rx + 4);
+    const gy0 = Math.max(y0, g.cy - g.ry - 4);
+    const gy1 = Math.min(y1, g.cy + g.ry + 4);
+
+    for (let wy = gy0; wy <= gy1; wy++) {
+      const ly = wy - y0;
+      const rowOff = ly << 7;
+      const ny = (wy - g.cy) / g.ry;
+      for (let wx = gx0; wx <= gx1; wx++) {
+        const lx = wx - x0;
+        const nx = (wx - g.cx) / g.rx;
+        const r = Math.sqrt(nx * nx + ny * ny);
+        const facet = ctx.ore.noise2D(wx * 0.14 + (g.seedVal & 31), wy * 0.14) * 0.14;
+        const eff = r + facet;
+        if (eff > 1.06) continue;
+
+        if (eff > 0.84) {
+          cells[rowOff | lx] = makeCell(Mat.OBSIDIAN, wx, wy, 140);
+        } else if (eff > 0.56) {
+          cells[rowOff | lx] = makeCell(Mat.QUARTZ, wx, wy, 90);
+        } else {
+          cells[rowOff | lx] = makeCell(Mat.AIR, wx, wy, 110);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // CROSS-CHUNK SURFACE FLORA, TREES, BOULDERS, LOGS, KELP, PILLARS, & VENTS
+  // ---------------------------------------------------------------------------
+  if (y1 >= minSurfY - 116 && y0 <= maxSurfY + 24) {
+    // 1. Wildflowers & forest mossy patches (strictly exclude Spawn Campsite glade wx = -28..+28)
+    for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+      const wx = x0 + lx;
+      if (wx >= -28 && wx <= 28) continue;
+      const sy = surfYs[lx];
+      const biome = surfBiomes[lx];
+      if ((biome === 'meadow' || biome === 'forest') && sy <= Y_SEA_LEVEL - 6) {
+        const fh = hashInt(wx, seed ^ 0xf10e12);
+        const chance = biome === 'meadow' ? 0.16 : 0.06;
+        if ((fh & 0xffff) / 65536 < chance) {
+          stampCell(cells, x0, y0, wx, sy - 1, Mat.WILDFLOWER, undefined, true);
+          if (((fh >>> 16) & 3) === 0) {
+            stampCell(cells, x0, y0, wx, sy - 2, Mat.WILDFLOWER, undefined, true);
+          }
+        } else if (biome === 'forest' && (fh & 63) === 0) {
+          // Subtle luminous mossy ground tufts on ancient forest floor
+          stampCell(cells, x0, y0, wx, sy - 1, Mat.GLOWING_MOSS, undefined, true);
+        }
+      }
+    }
+
+    // 2. Towering world-scale trees (gridded world-space X slots so canopies never clip at chunk borders)
+    const treeSlotW = 24;
+    const slot0 = Math.floor((x0 - 36) / treeSlotW);
+    const slot1 = Math.floor((x1 + 36) / treeSlotW);
+
+    for (let s = slot0; s <= slot1; s++) {
+      const h = hashInt(s, seed ^ 0x71ee5);
+      const tx = s * treeSlotW + 3 + ((h >>> 16) % (treeSlotW - 6));
+      // Keep Spawn Campsite glade (-28..+28) and framing oak slots (-36, +36) free of random trees
+      if (tx >= -44 && tx <= 44) continue;
+
+      const w = computeSurfaceWeights(ctx, tx);
+      const biome = w.dominant;
+      const sy = computeSurfaceYFromContext(ctx, tx, w);
+
+      const roll = (h & 0xffff) / 65536;
+      if (biome === 'meadow' && sy <= Y_SEA_LEVEL - 7) {
+        if (roll < 0.38) {
+          const height = 28 + ((h >>> 8) % 15); // 28..42
+          const trunkW = height >= 36 ? 4 : 3; // 3..4
+          const canopyR = 11 + ((h >>> 12) % 6); // 11..16
+          stampOakTree(cells, x0, y0, tx, sy, height, canopyR, trunkW, Mat.HARDWOOD, false, h);
+        }
+      } else if (biome === 'forest' && sy <= Y_SEA_LEVEL - 5) {
+        if (roll < 0.84) {
+          const isConifer = ((h >>> 24) & 1) === 0;
+          if (isConifer) {
+            const height = 55 + ((h >>> 8) % 34); // 55..88px towering redwoods
+            const trunkW = 4 + ((h >>> 15) % 3); // 4..6
+            stampConiferTree(cells, x0, y0, tx, sy, height, trunkW, h);
+          } else {
+            const height = 40 + ((h >>> 8) % 21); // 40..60px grand oaks
+            const canopyR = 15 + ((h >>> 12) % 6); // 15..20
+            stampOakTree(cells, x0, y0, tx, sy, height, canopyR, 4, Mat.HARDWOOD, true, h);
+          }
+        }
+      } else if (biome === 'canyon_desert' && sy >= Y_SEA_LEVEL - 9 && sy <= Y_SEA_LEVEL - 2) {
+        if (roll < 0.68) {
+          const height = 24 + ((h >>> 8) % 13); // 24..36
+          const lean = ((h >>> 20) & 1) === 0 ? 1 : -1;
+          stampOasisPalm(cells, x0, y0, tx, sy, height, lean);
+        }
+      } else if (biome === 'alpine_glacier' && sy < -45) {
+        // Cascading alpine waterfalls from high glacial cliffs
+        if (roll < 0.18) {
+          const dropLen = 26 + ((h >>> 8) % 30);
+          for (let dy = 0; dy < dropLen; dy++) {
+            const wy = sy + dy;
+            stampCell(cells, x0, y0, tx, wy, Mat.WATER, 6, true);
+            stampCell(cells, x0, y0, tx + 1, wy, Mat.WATER, 6, true);
+          }
+        }
+      }
+    }
+
+    // 2b. Deterministic 2 stately meadow oak trees framing the Spawn Campsite at wx = -36 and wx = +36
+    if (x1 >= -62 && x0 <= 62) {
+      const wLeft = computeSurfaceWeights(ctx, -36);
+      const syLeft = computeSurfaceYFromContext(ctx, -36, wLeft);
+      stampOakTree(cells, x0, y0, -36, syLeft, 36, 12, 4, Mat.HARDWOOD, false, hashInt(-36, seed ^ 0xca40));
+
+      const wRight = computeSurfaceWeights(ctx, 36);
+      const syRight = computeSurfaceYFromContext(ctx, 36, wRight);
+      stampOakTree(cells, x0, y0, 36, syRight, 38, 13, 4, Mat.HARDWOOD, false, hashInt(36, seed ^ 0xca41));
+    }
+
+    // 2c. Scenic meadow boulders & ancient forest fallen timber logs (world-space X slots)
+    const propSlotW = 38;
+    const pSlot0 = Math.floor((x0 - 20) / propSlotW);
+    const pSlot1 = Math.floor((x1 + 20) / propSlotW);
+    for (let s = pSlot0; s <= pSlot1; s++) {
+      const ph = hashInt(s, seed ^ 0xb01de4);
+      const px = s * propSlotW + 8 + ((ph >>> 12) % (propSlotW - 16));
+      if (px >= -46 && px <= 46) continue;
+      const w = computeSurfaceWeights(ctx, px);
+      const sy = computeSurfaceYFromContext(ctx, px, w);
+      const roll = (ph & 0xffff) / 65536;
+
+      if (w.dominant === 'meadow' && sy <= Y_SEA_LEVEL - 4 && roll < 0.34) {
+        const rx = 3 + ((ph >>> 8) % 3);
+        const ry = 2 + ((ph >>> 10) % 2);
+        stampMeadowBoulder(cells, x0, y0, px, sy, rx, ry, ph);
+      } else if (w.dominant === 'forest' && sy <= Y_SEA_LEVEL - 5 && roll < 0.42) {
+        const len = 8 + ((ph >>> 8) % 9);
+        stampFallenLog(cells, x0, y0, px, sy, len, ph);
+      }
+    }
+
+    // 3. Ocean Kelp Forests (tall swaying kelp clustered in lush underwater groves)
+    const kelpSlotW = 6;
+    const kSlot0 = Math.floor((x0 - 4) / kelpSlotW);
+    const kSlot1 = Math.floor((x1 + 4) / kelpSlotW);
+    for (let s = kSlot0; s <= kSlot1; s++) {
+      const kh = hashInt(s, seed ^ 0x4e1b);
+      const kx = s * kelpSlotW + ((kh >>> 12) % kelpSlotW);
+      const groveDensity = ctx.moisture.noise2D(kx * 0.014, -7.2) * 0.5 + 0.5;
+      if (hashFloat(s, seed ^ 0x4e1c) > 0.28 + groveDensity * 0.46) continue;
+      const w = computeSurfaceWeights(ctx, kx);
+      if (w.dominant !== 'ocean') continue;
+      const sy = computeSurfaceYFromContext(ctx, kx, w);
+      const waterDepth = sy - Y_SEA_LEVEL;
+      if (waterDepth < 16) continue;
+      const kelpH = Math.min(waterDepth - 5, 14 + ((kh >>> 4) % 26));
+      const phase = ((kh >>> 16) & 255) * 0.05;
+      for (let dy = 1; dy <= kelpH; dy++) {
+        const wy = sy - dy;
+        const sway = Math.round(Math.sin(dy * 0.32 + phase));
+        stampCell(cells, x0, y0, kx + sway, wy, Mat.KELP, 16);
+      }
+    }
+
+    // 4. Ancient weathered submerged SANDSTONE/GRANITE pillars on ocean floor
+    const pillarSlotW = 115;
+    const plSlot0 = Math.floor((x0 - 12) / pillarSlotW);
+    const plSlot1 = Math.floor((x1 + 12) / pillarSlotW);
+    for (let s = plSlot0; s <= plSlot1; s++) {
+      if (hashFloat(s, seed ^ 0x911a4) > 0.52) continue;
+      const plh = hashInt(s, seed ^ 0x911a5);
+      const plx = s * pillarSlotW + 20 + ((plh >>> 12) % (pillarSlotW - 40));
+      const w = computeSurfaceWeights(ctx, plx);
+      if (w.dominant !== 'ocean') continue;
+      const sy = computeSurfaceYFromContext(ctx, plx, w);
+      const waterDepth = sy - Y_SEA_LEVEL;
+      if (waterDepth < 34) continue;
+      const pillarH = Math.min(waterDepth - 10, 18 + ((plh >>> 4) % 19));
+      const halfW = 1 + ((plh >>> 10) & 1); // 3..5 cells wide
+      stampSubmergedPillar(cells, x0, y0, plx, sy, pillarH, halfW, plh);
+    }
+
+    // 5. Ocean Seabed Hydrothermal Vents (macro world-space slots)
+    const ventSlotW = 140;
+    const vSlot0 = Math.floor((x0 - 12) / ventSlotW);
+    const vSlot1 = Math.floor((x1 + 12) / ventSlotW);
+    for (let s = vSlot0; s <= vSlot1; s++) {
+      if (hashFloat(s, seed ^ 0x7e47) > 0.62) continue;
+      const vh = hashInt(s, seed ^ 0x7e48);
+      const vx = s * ventSlotW + 24 + ((vh >>> 12) % (ventSlotW - 48));
+      const w = computeSurfaceWeights(ctx, vx);
+      if (w.dominant !== 'ocean') continue;
+      const sy = computeSurfaceYFromContext(ctx, vx, w);
+      if (sy < Y_SEA_LEVEL + 42) continue;
+      const ventH = 10 + ((vh >>> 4) % 9);
+      stampThermalVent(cells, x0, y0, vx, sy, ventH);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // SPAWN CAMPSITE (Campfire + Guaranteed Headroom + A-Frame Tent)
+  // Stamped last so framing trees/flora can never block headroom or tent walls.
+  // ---------------------------------------------------------------------------
+  const campY = ctx.spawnCampY;
+  if (x0 <= 26 && x1 >= -8 && y0 <= campY + 4 && y1 >= campY - 30) {
+    stampSpawnCampsite(cells, x0, y0, campY);
+  }
+
+  return cells;
+}
+
+export { hashFloat2D };

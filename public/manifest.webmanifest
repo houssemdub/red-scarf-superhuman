@@ -1,0 +1,11 @@
+{
+  "name": "Red Scarf: Superhuman",
+  "short_name": "Red Scarf",
+  "description": "2D cellular-physics superhuman sandbox & exploration experience.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#0b0d14",
+  "theme_color": "#c91c22",
+  "icons": []
+}

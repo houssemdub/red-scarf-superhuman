@@ -1,0 +1,1144 @@
+import './styles.css';
+import { AudioFrameInput, SoundEngine } from './audio/soundEngine.ts';
+import { EcosystemManager, type ShockwaveSource, type WildlifeEntity } from './ecosystem/ecosystem.ts';
+import { InputManager } from './input/inputManager.ts';
+import type { PoseSnapshot } from './player/ikRig.ts';
+import { PlayerController, type PlayerAudioCue } from './player/playerController.ts';
+import { PowerSystem, type ActiveVFX, type PowerAudioCue } from './powers/powerSystem.ts';
+import {
+  OverlayRenderer,
+  type OverlayAfterimage,
+  type OverlayBeamVFX,
+  type OverlayConeVFX,
+  type OverlayParticleVFX,
+  type OverlayRigView,
+  type OverlayRingVFX,
+  type OverlaySandboxPreview,
+  type OverlayVFX,
+  type OverlayWildlife,
+} from './render/overlayRenderer.ts';
+import { WebGLRenderer } from './render/webglRenderer.ts';
+import { MATERIAL_DEFS, Mat } from './sim/materials.ts';
+import { SimWorkerBridge } from './sim/workerBridge.ts';
+import {
+  EVOLUTION_STAGES,
+  Y_CAVES_START,
+  Y_DEEP_CORE,
+  Y_SPACE,
+  Y_TROPOSPHERE,
+  createDefaultSettings,
+  type GameSettings,
+  type PowerId,
+  type WorkerCommand,
+} from './types.ts';
+import { HUD } from './ui/hud.ts';
+import { LoadingScreen } from './ui/loadingScreen.ts';
+import { SandboxDrawer, type SandboxState, type TeleportDestination } from './ui/sandboxDrawer.ts';
+import { SettingsModal } from './ui/settingsModal.ts';
+import { getBiomeAt, getSpawnCampY, getSurfaceY } from './world/worldGen.ts';
+
+const SETTINGS_STORAGE_KEY = 'red-scarf-settings-v1';
+const DEFAULT_SEED = 7429183;
+
+const MAT_COLOR_LOOKUP = new Map<Mat, string>();
+for (const d of MATERIAL_DEFS) {
+  MAT_COLOR_LOOKUP.set(d.id, d.color);
+}
+
+function loadSettings(): GameSettings {
+  const defaults = createDefaultSettings();
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      controls: {
+        ...defaults.controls,
+        ...(parsed.controls ?? {}),
+        bindings: {
+          ...defaults.controls.bindings,
+          ...(parsed.controls?.bindings ?? {}),
+        },
+      },
+      graphics: { ...defaults.graphics, ...(parsed.graphics ?? {}) },
+      simulation: { ...defaults.simulation, ...(parsed.simulation ?? {}) },
+      audio: { ...defaults.audio, ...(parsed.audio ?? {}) },
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings(s: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(s));
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+}
+
+function poseToOverlayRig(p: PoseSnapshot, eyeDir?: { x: number; y: number }): OverlayRigView {
+  const hipOff = 1.0;
+  return {
+    head: p.head,
+    neck: p.neck,
+    pelvis: p.pelvis,
+    shoulderL: p.shoulders[0],
+    elbowL: p.elbows[0],
+    handL: p.hands[0],
+    shoulderR: p.shoulders[1],
+    elbowR: p.elbows[1],
+    handR: p.hands[1],
+    hipL: { x: p.pelvis.x - hipOff, y: p.pelvis.y + 0.2 },
+    kneeL: p.knees[0],
+    footL: p.feet[0],
+    hipR: { x: p.pelvis.x + hipOff, y: p.pelvis.y + 0.2 },
+    kneeR: p.knees[1],
+    footR: p.feet[1],
+    facing: p.facing,
+    eyeDir,
+  };
+}
+
+function wildlifeToOverlay(list: readonly WildlifeEntity[]): OverlayWildlife[] {
+  const out: OverlayWildlife[] = new Array(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    out[i] = {
+      kind: e.kind === 'grazer' ? 'deer' : e.kind,
+      x: e.x,
+      y: e.y,
+      vx: e.vx,
+      vy: e.vy,
+      phase: e.phase,
+      scale: e.size,
+      color: e.color,
+      grazing: e.grazing,
+      perched: e.perched,
+      visible: e.visible,
+    };
+  }
+  return out;
+}
+
+function bootstrap(): void {
+  const glCanvas = document.getElementById('gl-canvas') as HTMLCanvasElement | null;
+  const overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement | null;
+  const uiRoot = document.getElementById('ui-root') as HTMLElement | null;
+  if (!glCanvas || !overlayCanvas || !uiRoot) {
+    throw new Error('Red Scarf root DOM elements missing.');
+  }
+
+  let settings = loadSettings();
+  let worldSeed = DEFAULT_SEED;
+
+  const sandboxState: SandboxState = {
+    tool: 'brush',
+    material: Mat.SAND,
+    brushShape: 'circle',
+    brushRadius: 8,
+    sprayDensity: 0.85,
+    timeOfDay: 0.34,
+    weather: 'clear',
+    seed: worldSeed,
+  };
+
+  // Flattened spawn campsite Y (hero spawns meditating calmly above campfire with tent nearby)
+  const initialCampY = getSpawnCampY(worldSeed);
+  const spawnX = 0;
+  const spawnY = initialCampY - 17;
+
+  // Core systems
+  const input = new InputManager(settings.controls.preset, settings.controls.bindings, false);
+  input.attach(overlayCanvas);
+
+  const rendererGL = new WebGLRenderer(glCanvas);
+  const rendererOverlay = new OverlayRenderer(overlayCanvas);
+  const sound = new SoundEngine();
+  sound.applySettings(settings.audio);
+
+  const player = new PlayerController(spawnX, spawnY);
+  const powers = new PowerSystem();
+  const ecosystem = new EcosystemManager();
+
+  // Minecraft-style 7x7 chunk loading overlay (blocks physics until initial chunks are preloaded!)
+  const loadingScreen = new LoadingScreen(uiRoot);
+  let isLoading = true;
+  let pendingSpawnMode: 'camp_meditate' | 'surface' | 'air' = 'camp_meditate';
+  let pendingSpawnX = spawnX;
+  let pendingHintY = initialCampY;
+  let pendingFlyOnReady = false;
+
+  // Camera state
+  let camX = spawnX;
+  let camY = spawnY;
+  let shakeTrauma = 0;
+  let hitstopTimer = 0;
+
+  // Transient particles & rings
+  const extraRings: OverlayRingVFX[] = [];
+  const extraParticles: OverlayParticleVFX[] = [];
+  const activeShockwaves: ShockwaveSource[] = [];
+
+  // Sim worker bridge
+  let lastUploadedFrame = -1;
+  const sim = new SimWorkerBridge((bridge) => {
+    const snap = bridge.getSnapshot();
+    if (snap && bridge.frameVersion !== lastUploadedFrame) {
+      lastUploadedFrame = bridge.frameVersion;
+      rendererGL.uploadGrid(snap, bridge.width, bridge.height);
+    }
+  });
+
+  const finishWorldLoad = (): void => {
+    if (!isLoading) return;
+    if (pendingSpawnMode === 'camp_meditate') {
+      player.spawnMeditatingAboveCampfire(sim, pendingSpawnX, pendingHintY);
+    } else if (pendingSpawnMode === 'surface') {
+      player.snapToGround(sim, pendingSpawnX, pendingHintY);
+      player.state.flying = false;
+      player.state.hovering = false;
+    } else {
+      player.resetAt(pendingSpawnX, pendingHintY);
+      player.state.flying = pendingFlyOnReady;
+    }
+    camX = player.state.x;
+    camY = player.state.y - 4;
+
+    // Immediately populate initial sparse wildlife around the loaded world
+    ecosystem.syncActiveChunks(
+      worldSeed,
+      player.state.x,
+      player.state.y,
+      settings.simulation.chunkRadius,
+      sim,
+      settings.simulation.wildlifeDensity
+    );
+
+    isLoading = false;
+    loadingScreen.hide();
+  };
+
+  sim.setLoadProgressListener((msg) => {
+    loadingScreen.updateProgress(msg);
+    if (msg.done) {
+      finishWorldLoad();
+    }
+  });
+
+  loadingScreen.show('PRELOADING WORLD');
+  sim.init(
+    worldSeed,
+    settings.simulation.chunkRadius,
+    settings.simulation.structuralCollapse,
+    spawnX,
+    initialCampY
+  );
+
+  // Unlock procedural Web Audio on first user interaction
+  const unlockAudio = (): void => {
+    sound.unlock();
+  };
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+  window.addEventListener('keydown', unlockAudio, { once: true });
+
+  // Drag state for Sandbox geometry tools (Line / Rect)
+  let dragStartWorldX = 0;
+  let dragStartWorldY = 0;
+  let isDraggingShape = false;
+  let prevBrushWorldX = 0;
+  let prevBrushWorldY = 0;
+  let isPainting = false;
+
+  // Resize tracking
+  let viewW = window.innerWidth;
+  let viewH = window.innerHeight;
+
+  // UI Components
+  const hud = new HUD(uiRoot, {
+    onSelectPower: (power: PowerId) => {
+      powers.selectPowerAndClose(power);
+      sound.playBlink();
+    },
+    onToggleWheel: () => {
+      if (isLoading || settingsModal.isOpen()) return;
+      if (powers.wheel.open) {
+        powers.closeWheel(false);
+      } else {
+        powers.openWheelFromUI(viewW, viewH);
+      }
+    },
+  });
+
+  const teleportPlayer = (dest: TeleportDestination): void => {
+    const px = Math.round(player.state.x);
+    const surf = getSurfaceY(worldSeed, px);
+    let ty = surf - 10;
+    let shouldSnap = false;
+    let flyAfter = false;
+
+    if (dest === 'space') {
+      ty = Y_SPACE - 180;
+      flyAfter = true;
+    } else if (dest === 'sky') {
+      ty = Y_TROPOSPHERE - 140;
+      flyAfter = true;
+    } else if (dest === 'surface') {
+      ty = surf;
+      shouldSnap = true;
+    } else if (dest === 'caves') {
+      ty = Y_CAVES_START + 220;
+      flyAfter = true;
+    } else if (dest === 'core') {
+      ty = Y_DEEP_CORE + 80;
+      flyAfter = true;
+    }
+
+    isLoading = true;
+    pendingSpawnMode = shouldSnap ? 'surface' : 'air';
+    pendingSpawnX = px;
+    pendingHintY = ty;
+    pendingFlyOnReady = flyAfter;
+    ecosystem.clear();
+    loadingScreen.show(`LOADING ${dest.toUpperCase()}`);
+    sim.preload(px, ty);
+    sound.playBlink();
+  };
+
+  const resetEntireWorld = (customSeed?: number): void => {
+    worldSeed =
+      customSeed !== undefined && Number.isFinite(customSeed)
+        ? Math.floor(customSeed)
+        : Math.floor(Math.random() * 9000000) + 100000;
+    sandboxState.seed = worldSeed;
+    sandboxDrawer.syncState({ seed: worldSeed });
+    const campY = getSpawnCampY(worldSeed);
+    isLoading = true;
+    pendingSpawnMode = 'camp_meditate';
+    pendingSpawnX = 0;
+    pendingHintY = campY;
+    pendingFlyOnReady = false;
+    ecosystem.clear();
+    loadingScreen.show('PRELOADING NEW WORLD');
+    sim.resetWorld(worldSeed, 0, campY);
+  };
+
+  const sandboxDrawer = new SandboxDrawer(uiRoot, sandboxState, {
+    onChangeState: (patch) => {
+      Object.assign(sandboxState, patch);
+    },
+    onTeleport: (dest) => teleportPlayer(dest),
+    onNewSeed: (newSeed) => resetEntireWorld(newSeed),
+  });
+
+  const settingsModal = new SettingsModal(uiRoot, settings, {
+    onChange: (nextSettings) => {
+      const prevChunkRadius = settings.simulation.chunkRadius;
+      const prevCollapse = settings.simulation.structuralCollapse;
+      settings = nextSettings;
+      saveSettings(settings);
+      input.applyBindings(settings.controls.preset, settings.controls.bindings, true);
+      sound.applySettings(settings.audio);
+      if (
+        settings.simulation.chunkRadius !== prevChunkRadius ||
+        settings.simulation.structuralCollapse !== prevCollapse
+      ) {
+        sim.setSettings(settings.simulation.chunkRadius, settings.simulation.structuralCollapse);
+      }
+    },
+    onResetWorld: () => resetEntireWorld(),
+  });
+
+  const handleResize = (): void => {
+    viewW = Math.max(1, window.innerWidth);
+    viewH = Math.max(1, window.innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    rendererGL.resize(Math.floor(viewW * dpr), Math.floor(viewH * dpr));
+    rendererOverlay.resize(viewW, viewH, dpr);
+  };
+  handleResize();
+  window.addEventListener('resize', handleResize);
+
+  // Audio cue routing
+  const playPlayerCue = (cue: PlayerAudioCue): void => {
+    switch (cue.kind) {
+      case 'sonic_boom':
+        sound.playSonicBoom(cue.intensity);
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 90 });
+        break;
+      case 'super_jump':
+      case 'jump':
+      case 'wall_kick':
+        sound.playJumpLaunch(cue.intensity);
+        extraRings.push({
+          x: cue.x,
+          y: cue.y + 6,
+          radius: 3,
+          maxRadius: cue.kind === 'super_jump' ? 34 : 13,
+          alpha: 0.7,
+          color: '#e5eef8',
+          lineWidth: cue.kind === 'super_jump' ? 2 : 1,
+          aspect: 0.35,
+        });
+        break;
+      case 'super_land':
+      case 'land_heavy':
+      case 'land_light':
+        sound.playLandingImpact(cue.intensity);
+        if (cue.kind !== 'land_light') {
+          extraRings.push({
+            x: cue.x,
+            y: cue.y + 6,
+            radius: 4,
+            maxRadius: 20 + cue.intensity * 40,
+            alpha: 0.85,
+            color: '#f2e8dc',
+            lineWidth: 2,
+            aspect: 0.3,
+          });
+          activeShockwaves.push({ x: cue.x, y: cue.y, radius: 40 + cue.intensity * 65 });
+        }
+        break;
+      case 'transform_ascend':
+      case 'transform_descend': {
+        const st = cue.stage ?? player.state.evolutionStage;
+        const stMeta = EVOLUTION_STAGES[st] ?? EVOLUTION_STAGES[0];
+        sound.playTransform(st);
+        extraRings.push({
+          x: cue.x,
+          y: cue.y,
+          radius: 5,
+          maxRadius: 56 + st * 4,
+          alpha: 0.95,
+          color: stMeta.auraColor,
+          lineWidth: 2.5,
+        });
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 100 });
+        break;
+      }
+      case 'air_brake':
+      case 'dash':
+        sound.playShockwave(cue.intensity * 0.55);
+        extraRings.push({
+          x: cue.x,
+          y: cue.y,
+          radius: 4,
+          maxRadius: 24,
+          alpha: 0.75,
+          color: '#ffffff',
+          lineWidth: 1.5,
+        });
+        break;
+      default:
+        break;
+    }
+  };
+
+  const playPowerCue = (cue: PowerAudioCue): void => {
+    switch (cue.kind) {
+      case 'shockwave':
+        sound.playShockwave(cue.intensity);
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 95 });
+        break;
+      case 'blink_dash':
+        sound.playBlink();
+        break;
+      case 'cryo_breath':
+        sound.playCryoBurst();
+        break;
+      case 'beam_fire':
+        sound.playSonicBoom(Math.min(1, cue.intensity));
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 120 });
+        break;
+      case 'telekinesis_throw':
+        sound.playJumpLaunch(cue.intensity);
+        break;
+      case 'lightning_strike':
+        sound.playSonicBoom(Math.min(1, cue.intensity * 0.75));
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 85 });
+        break;
+      case 'earth_pillar':
+        sound.playLandingImpact(Math.min(1, cue.intensity));
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 80 });
+        break;
+      case 'solar_flare':
+        sound.playExplosion(Math.min(1, cue.intensity));
+        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 105 });
+        break;
+      case 'void_rift':
+        sound.playShockwave(cue.intensity * 0.35);
+        break;
+      default:
+        break;
+    }
+  };
+
+  // Sandbox tool interaction
+  const handleSandboxTools = (commands: WorkerCommand[]): void => {
+    if (!sandboxDrawer.isOpen() || settingsModal.isOpen() || powers.wheel.open || isLoading) {
+      isDraggingShape = false;
+      isPainting = false;
+      return;
+    }
+
+    const wx = Math.round(input.mouseWorldX);
+    const wy = Math.round(input.mouseWorldY);
+    const tool = sandboxState.tool;
+
+    if (tool === 'inspect') return;
+
+    if (tool === 'line' || tool === 'rect_fill' || tool === 'rect_hollow') {
+      if (input.mouseLeftPressed) {
+        dragStartWorldX = wx;
+        dragStartWorldY = wy;
+        isDraggingShape = true;
+      } else if (input.mouseLeftReleased && isDraggingShape) {
+        isDraggingShape = false;
+        if (tool === 'line') {
+          commands.push({
+            type: 'line',
+            x0: dragStartWorldX,
+            y0: dragStartWorldY,
+            x1: wx,
+            y1: wy,
+            radius: Math.max(1, Math.round(sandboxState.brushRadius * 0.45)),
+            mat: sandboxState.material,
+          });
+        } else {
+          commands.push({
+            type: 'rect',
+            x0: dragStartWorldX,
+            y0: dragStartWorldY,
+            x1: wx,
+            y1: wy,
+            mat: sandboxState.material,
+            filled: tool === 'rect_fill',
+          });
+        }
+      }
+      return;
+    }
+
+    if (tool === 'flood') {
+      if (input.mouseLeftPressed) {
+        commands.push({
+          type: 'flood',
+          x: wx,
+          y: wy,
+          mat: sandboxState.material,
+          maxCells: 6000,
+        });
+      }
+      return;
+    }
+
+    if (input.mouseLeft) {
+      const r = sandboxState.brushRadius;
+      if (tool === 'brush') {
+        if (isPainting && Math.hypot(wx - prevBrushWorldX, wy - prevBrushWorldY) > 2) {
+          commands.push({
+            type: 'line',
+            x0: prevBrushWorldX,
+            y0: prevBrushWorldY,
+            x1: wx,
+            y1: wy,
+            radius: r,
+            mat: sandboxState.material,
+          });
+        } else {
+          commands.push({
+            type: 'brush',
+            x: wx,
+            y: wy,
+            radius: r,
+            mat: sandboxState.material,
+            shape: sandboxState.brushShape,
+            density: sandboxState.sprayDensity,
+          });
+        }
+        prevBrushWorldX = wx;
+        prevBrushWorldY = wy;
+        isPainting = true;
+      } else if (tool === 'heat') {
+        commands.push({ type: 'thermal_brush', x: wx, y: wy, radius: r, deltaTemp: 180 });
+      } else if (tool === 'cool') {
+        commands.push({ type: 'thermal_brush', x: wx, y: wy, radius: r, deltaTemp: -160 });
+      } else if (tool === 'wind') {
+        const vx = isPainting ? (wx - prevBrushWorldX) * 2.5 : 0;
+        const vy = isPainting ? (wy - prevBrushWorldY) * 2.5 : -6;
+        commands.push({ type: 'wind_brush', x: wx, y: wy, radius: r * 1.4, vx, vy });
+        prevBrushWorldX = wx;
+        prevBrushWorldY = wy;
+        isPainting = true;
+      } else if (tool === 'gravity_flip' && input.mouseLeftPressed) {
+        commands.push({ type: 'gravity_flip', x: wx, y: wy, radius: r * 2.2, durationTicks: 300 });
+      }
+    } else {
+      isPainting = false;
+    }
+  };
+
+  // Main animation loop
+  let prevTimeMs = performance.now();
+  let elapsedSec = 0;
+  let simAccum = 0;
+  let ecoSyncAccum = 0;
+  let fpsSmooth = 60;
+
+  const frame = (nowMs: number): void => {
+    requestAnimationFrame(frame);
+
+    const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - prevTimeMs) * 0.001));
+    prevTimeMs = nowMs;
+    fpsSmooth = fpsSmooth * 0.92 + (1 / rawDt) * 0.08;
+
+    // Pause gameplay cleanly while Minecraft-style chunk loader is active
+    if (isLoading) {
+      input.endFrame();
+      return;
+    }
+
+    // UI toggles
+    if (!settingsModal.isRebinding()) {
+      if (input.wasPressed('settings')) {
+        if (powers.wheel.open) {
+          powers.closeWheel(false);
+        } else {
+          settingsModal.toggle();
+        }
+      }
+      if (!settingsModal.isOpen() && input.wasPressed('sandboxDrawer')) {
+        sandboxDrawer.toggle();
+      }
+    }
+
+    const uiPaused = settingsModal.isOpen();
+    const zoom = settings.graphics.zoom;
+    input.updateMouseWorld(camX, camY, zoom, viewW, viewH);
+
+    // Slow-motion time scale driven directly by unified PowerSystem.wheel
+    const wheelTimeScale = powers.wheel.open ? powers.wheel.timeScale : 1.0;
+    let simDt = uiPaused ? 0 : rawDt * wheelTimeScale;
+    if (hitstopTimer > 0) {
+      hitstopTimer = Math.max(0, hitstopTimer - rawDt);
+      simDt *= 0.12;
+    }
+    elapsedSec += simDt;
+
+    // Gentle day/night progression (~12 minutes per full cycle)
+    if (!uiPaused) {
+      sandboxState.timeOfDay = (sandboxState.timeOfDay + simDt / 720) % 1;
+    }
+
+    const frameCommands: WorkerCommand[] = [];
+    let powerOut = {
+      commands: [] as WorkerCommand[],
+      vfx: [] as ActiveVFX[],
+      audioCues: [] as PowerAudioCue[],
+      shake: 0,
+      timeScale: 1,
+      aimingPower: false,
+      castingDualHand: false,
+    };
+
+    if (!uiPaused) {
+      const sandboxToolActive = sandboxDrawer.isOpen();
+
+      // Update powers & unified dual-mode Tap/Hold Radial Wheel
+      powerOut = powers.update(input, player, sim, simDt, {
+        viewWidth: viewW,
+        viewHeight: viewH,
+        sandboxToolActive,
+        tkCompressed: sim.tkCompressed,
+        tkCount: sim.tkCount,
+        rawDt,
+      });
+
+      // Update protagonist physics, IK rig, Verlet scarf, meditation, and evolution
+      const playerOut = player.update(input, sim, simDt, {
+        sandboxUnlockForms: settings.simulation.sandboxUnlockForms,
+        scrollThrottleStep: settings.controls.scrollThrottleStep,
+        aimX: input.mouseWorldX,
+        aimY: input.mouseWorldY,
+        aimingPower: powerOut.aimingPower,
+        castingDualHand: powerOut.castingDualHand,
+        onSuperLanding: (lx, ly, impact, radius) => {
+          activeShockwaves.push({ x: lx, y: ly, radius });
+          for (let i = 0; i < 12; i++) {
+            const ang = Math.PI + (Math.random() - 0.5) * Math.PI * 0.9;
+            const spd = (30 + Math.random() * 75) * Math.min(2, impact);
+            extraParticles.push({
+              x: lx + (Math.random() - 0.5) * 8,
+              y: ly + 5,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 16,
+              size: 1.0,
+              alpha: 0.9,
+              color: '#d8cfc4',
+              kind: 'dust',
+            });
+          }
+        },
+      });
+
+      for (const c of playerOut.commands) frameCommands.push(c);
+      for (const c of powerOut.commands) frameCommands.push(c);
+      handleSandboxTools(frameCommands);
+
+      for (const cue of playerOut.audioCues) playPlayerCue(cue);
+      for (const cue of powerOut.audioCues) playPowerCue(cue);
+
+      shakeTrauma = Math.min(1, shakeTrauma + (playerOut.shake + powerOut.shake) * 0.85);
+      if (playerOut.hitstop > 0) hitstopTimer = Math.max(hitstopTimer, playerOut.hitstop);
+
+      // Dispatch all mutation commands to SimWorker
+      for (const cmd of frameCommands) {
+        sim.send(cmd);
+      }
+
+      // Consume simulation events from worker
+      const simEvents = sim.consumeEvents();
+      for (const ev of simEvents) {
+        if (ev.kind === 'explosion') {
+          sound.playExplosion(ev.intensity);
+          shakeTrauma = Math.min(1, shakeTrauma + ev.intensity * 0.45);
+          extraRings.push({
+            x: ev.x,
+            y: ev.y,
+            radius: 3,
+            maxRadius: 20 + ev.intensity * 30,
+            alpha: 0.9,
+            color: '#ff9640',
+            lineWidth: 2.5,
+          });
+          activeShockwaves.push({ x: ev.x, y: ev.y, radius: 48 + ev.intensity * 48 });
+        } else if (ev.kind === 'lightning') {
+          sound.playSonicBoom(0.45);
+          shakeTrauma = Math.min(1, shakeTrauma + 0.18);
+        }
+      }
+
+      // Step cellular physics at configured 30 or 60 Hz
+      const simStepPeriod = 1 / settings.simulation.tickRate;
+      simAccum += simDt;
+      if (simAccum >= simStepPeriod) {
+        simAccum = Math.min(simAccum - simStepPeriod, simStepPeriod);
+        sim.step(
+          player.state.x,
+          player.state.y,
+          sandboxState.timeOfDay,
+          sandboxState.weather
+        );
+      }
+
+      // Update sparse peaceful ecosystem (meditation calms & attracts nearby wildlife)
+      ecoSyncAccum += simDt;
+      if (ecoSyncAccum >= 0.45) {
+        ecoSyncAccum = 0;
+        ecosystem.syncActiveChunks(
+          worldSeed,
+          player.state.x,
+          player.state.y,
+          settings.simulation.chunkRadius,
+          sim,
+          settings.simulation.wildlifeDensity
+        );
+      }
+      ecosystem.update(
+        simDt,
+        player.state.x,
+        player.state.y,
+        player.state.speed,
+        player.state.powerOutput,
+        sandboxState.timeOfDay,
+        sim,
+        activeShockwaves,
+        player.state.meditating
+      );
+      activeShockwaves.length = 0;
+
+      // Update procedural audio continuous layers
+      let heatVisionActive = false;
+      let beamCharging = 0;
+      let beamFiring = false;
+      let cryoActive = false;
+      let windBreathActive = false;
+      for (const v of powerOut.vfx) {
+        if (v.kind === 'heat_vision') heatVisionActive = true;
+        else if (v.kind === 'energy_charge') beamCharging = Math.max(beamCharging, v.charge);
+        else if (v.kind === 'energy_beam') beamFiring = true;
+        else if (v.kind === 'cryo_cone') cryoActive = true;
+        else if (v.kind === 'wind_cone') windBreathActive = true;
+      }
+
+      const audioFrame: AudioFrameInput = {
+        speed: player.state.speed,
+        altitudeY: player.state.y,
+        flying: player.state.flying,
+        stage: player.state.evolutionStage,
+        heatVisionActive,
+        beamCharging,
+        beamFiring,
+        cryoActive,
+        windBreathActive,
+        auraActive: player.state.auraActive || player.state.meditating,
+        weather: sandboxState.weather,
+      };
+      sound.update(audioFrame);
+    }
+
+    // Sync HUD Radial Wheel directly from PowerSystem (single source of truth)
+    hud.syncWheel(powers.wheel.open && !uiPaused, powers.wheel.hoveredIndex, powers.activePower);
+
+    // Update transient rings & particles
+    for (let i = extraRings.length - 1; i >= 0; i--) {
+      const r = extraRings[i];
+      const maxR = r.maxRadius ?? 30;
+      r.radius += (maxR - r.radius) * Math.min(1, simDt * 12) + simDt * 18;
+      r.alpha -= simDt * 2.4;
+      if (r.alpha <= 0.02) extraRings.splice(i, 1);
+    }
+    for (let i = extraParticles.length - 1; i >= 0; i--) {
+      const p = extraParticles[i];
+      p.x += (p.vx ?? 0) * simDt;
+      p.y += (p.vy ?? 0) * simDt;
+      p.vy = (p.vy ?? 0) + 180 * simDt;
+      p.alpha -= simDt * 1.9;
+      if (p.alpha <= 0.02) extraParticles.splice(i, 1);
+    }
+
+    // Smooth camera with subtle velocity lookahead + trauma shake
+    const lookX = player.state.x + player.state.vx * 0.11;
+    const lookY = player.state.y + player.state.vy * 0.08 - 6;
+    const smooth = 1 - Math.pow(1 - Math.max(0.02, settings.graphics.cameraSmoothing), rawDt * 60);
+    camX += (lookX - camX) * smooth;
+    camY += (lookY - camY) * smooth;
+
+    shakeTrauma = Math.max(0, shakeTrauma - rawDt * 2.2);
+    const shakeMag = shakeTrauma * shakeTrauma * 12 * settings.graphics.screenShake;
+    const shakeX = (Math.random() - 0.5) * 2 * shakeMag;
+    const shakeY = (Math.random() - 0.5) * 2 * shakeMag;
+    const renderCamX = camX + shakeX;
+    const renderCamY = camY + shakeY;
+
+    // Layer 1: WebGL2 terrain, sky, starfield, blackbody glow, bloom
+    rendererGL.render({
+      cameraX: renderCamX,
+      cameraY: renderCamY,
+      zoom,
+      originX: sim.originX,
+      originY: sim.originY,
+      gridW: sim.width || 640,
+      gridH: sim.height || 640,
+      timeOfDay: sandboxState.timeOfDay,
+      timeSec: elapsedSec,
+      bloom: settings.graphics.bloom,
+      weather: sandboxState.weather,
+    });
+
+    // Convert ActiveVFX[] -> OverlayVFX
+    const beams: OverlayBeamVFX[] = [];
+    const cones: OverlayConeVFX[] = [];
+    const rings: OverlayRingVFX[] = [...extraRings];
+    const lightningBolts: Array<{
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      alpha: number;
+      color: string;
+    }> = [];
+    const overlayVfx: OverlayVFX = {
+      beams,
+      cones,
+      rings,
+      particles: extraParticles,
+      lightningBolts,
+    };
+    let eyeDir: { x: number; y: number } | undefined;
+
+    for (const v of powerOut.vfx) {
+      switch (v.kind) {
+        case 'heat_vision': {
+          beams.push({
+            x0: v.x0,
+            y0: v.y0,
+            x1: v.x1,
+            y1: v.y1,
+            width: 1.4 + (v.power / 100) * 2.0,
+            color: '#ff2b2b',
+            coreColor: '#fff6cc',
+            alpha: v.intensity,
+            kind: 'heat_vision',
+          });
+          beams.push({
+            x0: v.eye2X,
+            y0: v.eye2Y,
+            x1: v.x1,
+            y1: v.y1,
+            width: 1.2 + (v.power / 100) * 1.8,
+            color: '#ff4229',
+            coreColor: '#ffffff',
+            alpha: v.intensity,
+            kind: 'heat_vision',
+          });
+          overlayVfx.heatVisionActive = true;
+          overlayVfx.heatVisionTarget = { x: v.x1, y: v.y1 };
+          const edx = v.x1 - v.x0;
+          const edy = v.y1 - v.y0;
+          const elen = Math.hypot(edx, edy) || 1;
+          eyeDir = { x: edx / elen, y: edy / elen };
+          break;
+        }
+        case 'energy_charge':
+          overlayVfx.chargeSphere = {
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            charge: v.charge,
+            color: v.color,
+          };
+          break;
+        case 'energy_beam':
+          beams.push({
+            x0: v.x0,
+            y0: v.y0,
+            x1: v.x1,
+            y1: v.y1,
+            width: v.width,
+            color: v.color,
+            coreColor: '#ffffff',
+            alpha: v.alpha,
+            kind: 'energy_beam',
+          });
+          break;
+        case 'cryo_cone':
+          cones.push({
+            x: v.x,
+            y: v.y,
+            dirX: v.dirX,
+            dirY: v.dirY,
+            range: v.range,
+            spread: v.spread,
+            alpha: 0.78,
+            kind: 'cryo',
+          });
+          break;
+        case 'wind_cone':
+          cones.push({
+            x: v.x,
+            y: v.y,
+            dirX: v.dirX,
+            dirY: v.dirY,
+            range: v.range,
+            spread: v.spread,
+            alpha: 0.65,
+            kind: 'wind',
+          });
+          break;
+        case 'telekinesis':
+          overlayVfx.telekinesis = {
+            active: v.active,
+            x: sim.tkCount > 0 ? sim.tkX : v.targetX,
+            y: sim.tkCount > 0 ? sim.tkY : v.targetY,
+            radius: v.radius,
+            count: sim.tkCount,
+            compressed: Math.max(v.compressed, sim.tkCompressed),
+          };
+          break;
+        case 'gravity_well':
+          overlayVfx.gravityWell = {
+            active: true,
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            strength: v.strength,
+          };
+          break;
+        case 'aura_bubble':
+          overlayVfx.protectiveAura = {
+            active: true,
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            intensity: 0.65 + (v.power / 100) * 0.35,
+          };
+          break;
+        case 'blink_flash':
+          overlayVfx.blinkFlash = {
+            x0: v.x0,
+            y0: v.y0,
+            x1: v.x1,
+            y1: v.y1,
+            alpha: v.alpha,
+          };
+          break;
+        case 'shockwave_ring':
+          rings.push({
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            maxRadius: v.maxRadius,
+            alpha: v.alpha,
+            color: v.color,
+            lineWidth: v.heat ? 3 : 2,
+          });
+          break;
+        case 'mach_cone': {
+          const spd = Math.hypot(v.vx, v.vy) || 1;
+          overlayVfx.machCone = {
+            active: true,
+            x: v.x,
+            y: v.y,
+            dirX: v.vx / spd,
+            dirY: v.vy / spd,
+            intensity: v.intensity,
+          };
+          break;
+        }
+        case 'lightning_bolt':
+          lightningBolts.push({
+            x0: v.x0,
+            y0: v.y0,
+            x1: v.x1,
+            y1: v.y1,
+            alpha: v.alpha,
+            color: v.color,
+          });
+          break;
+        case 'solar_charge':
+          overlayVfx.solarCharge = {
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            charge: v.charge,
+          };
+          break;
+        case 'void_rift':
+          overlayVfx.voidRift = {
+            active: true,
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            age: v.age,
+          };
+          break;
+        case 'earth_pillar':
+          rings.push({
+            x: v.x,
+            y: v.y,
+            radius: v.width * 0.7,
+            maxRadius: v.width * 1.4,
+            alpha: v.alpha * 0.75,
+            color: '#c48f56',
+            lineWidth: 2,
+            aspect: 0.35,
+          });
+          break;
+      }
+    }
+
+    // Build pixel-art afterimages for overlay
+    const afterimages: OverlayAfterimage[] = [];
+    if (settings.graphics.afterimages) {
+      for (const a of player.rig.afterimages) {
+        if (a.alpha > 0.03) {
+          afterimages.push({
+            x: a.pelvis.x,
+            y: a.pelvis.y,
+            alpha: a.alpha,
+            rig: poseToOverlayRig(a),
+            stage: player.state.evolutionStage,
+          });
+        }
+      }
+    }
+
+    // Sandbox brush/inspector preview
+    const sandboxPreview: OverlaySandboxPreview | null = sandboxDrawer.isOpen()
+      ? {
+          active: true,
+          tool: sandboxState.tool,
+          worldX: input.mouseWorldX,
+          worldY: input.mouseWorldY,
+          startX: dragStartWorldX,
+          startY: dragStartWorldY,
+          dragging: isDraggingShape,
+          radius: sandboxState.brushRadius,
+          shape: sandboxState.brushShape,
+          color: MAT_COLOR_LOOKUP.get(sandboxState.material) ?? '#ffffff',
+        }
+      : null;
+
+    // Layer 2: Crisp pixel-art protagonist, 16-node pixel red scarf, meditation aura, VFX, pixel wildlife
+    rendererOverlay.render({
+      cameraX: renderCamX,
+      cameraY: renderCamY,
+      zoom,
+      timeSec: elapsedSec,
+      timeOfDay: sandboxState.timeOfDay,
+      weather: sandboxState.weather,
+      player: {
+        x: player.state.x,
+        y: player.state.y,
+        vx: player.state.vx,
+        vy: player.state.vy,
+        speed: player.state.speed,
+        facing: player.state.facing,
+        flying: player.state.flying,
+        meditating: player.state.meditating,
+        stage: player.state.evolutionStage,
+        powerOutput: player.state.powerOutput,
+        rig: poseToOverlayRig(player.rig.pose, eyeDir),
+        scarf: {
+          nodes: player.scarf.nodes,
+          widthBase: 2.0,
+        },
+        afterimages,
+        showAfterimages: settings.graphics.afterimages,
+      },
+      vfx: overlayVfx,
+      wildlife: wildlifeToOverlay(ecosystem.getEntities()),
+      sandbox: sandboxPreview,
+    });
+
+    // Cell inspector readout when Sandbox Inspector is active
+    const inspectActive = sandboxDrawer.isOpen() && sandboxState.tool === 'inspect';
+    const inspectInfo = inspectActive
+      ? sim.inspect(Math.floor(input.mouseWorldX), Math.floor(input.mouseWorldY))
+      : null;
+
+    // Update unslopped HUD
+    const biome = getBiomeAt(worldSeed, Math.floor(player.state.x), Math.floor(player.state.y));
+    hud.update({
+      powerOutput: player.state.powerOutput,
+      stage: player.state.evolutionStage,
+      mastery: player.state.mastery,
+      activePower: powers.activePower,
+      altitudeY: player.state.y,
+      biome,
+      fps: Math.round(fpsSmooth),
+      activeChunks: sim.activeChunks,
+      hudOpacity: settings.graphics.hudOpacity,
+      inspectInfo,
+      inspectScreenX: input.mouseScreenX,
+      inspectScreenY: input.mouseScreenY,
+      bindings: input.getBindings(),
+      auraActive: player.state.auraActive,
+      meditating: player.state.meditating,
+    });
+
+    input.endFrame();
+  };
+
+  requestAnimationFrame(frame);
+
+  // Register offline PWA Service Worker on supported origins
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+}
+
+bootstrap();

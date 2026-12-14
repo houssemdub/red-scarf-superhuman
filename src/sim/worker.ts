@@ -1,0 +1,341 @@
+/// <reference lib="webworker" />
+
+import { CHUNK_SHIFT } from './cell.ts';
+import { ChunkManager, getSpiralChunkOrder } from './chunkManager.ts';
+import { PhysicsEngine } from './physicsStep.ts';
+import type {
+  SimEvent,
+  WorkerCommand,
+  WorkerFrameMessage,
+  WorkerLoadProgressMessage,
+} from '../types.ts';
+
+const ctx = self as unknown as DedicatedWorkerGlobalScope;
+
+let chunks = new ChunkManager(1337, 2);
+let physics = new PhysicsEngine(chunks, true);
+
+// Ping-pong pool of returned Transferable ArrayBuffers (never SharedArrayBuffer)
+const recycledBuffers: ArrayBuffer[] = [];
+
+// Progressive spiral preload state
+let preloadSessionId = 0;
+let preloadActive = false;
+let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+let preloadQueue: Array<{ cx: number; cy: number }> = [];
+let preloadIndex = 0;
+let preloadCenterCx = 0;
+let preloadCenterCy = 0;
+let preloadRadius: 1 | 2 | 3 = 3;
+let lastPreloadX = 0;
+let lastPreloadY = 0;
+let lastTimeOfDay = 0.5;
+let frontierRingOffset = 0;
+
+function acquireBuffer(byteLength: number): ArrayBuffer {
+  while (recycledBuffers.length > 0) {
+    const buf = recycledBuffers.pop()!;
+    if (buf.byteLength === byteLength) {
+      return buf;
+    }
+  }
+  return new ArrayBuffer(byteLength);
+}
+
+function emitFrameSnapshot(timeOfDay: number, events: SimEvent[]): void {
+  const { originX, originY, width, height } = chunks.getOrigin();
+  const byteLength = width * height * 4;
+  const buffer = acquireBuffer(byteLength);
+  const view = new Uint8Array(buffer);
+
+  chunks.packSnapshot(view, timeOfDay);
+  physics.overlaySnapshot(view, originX, originY, width, height);
+
+  const frame: WorkerFrameMessage = {
+    type: 'frame',
+    buffer,
+    originX,
+    originY,
+    width,
+    height,
+    tick: physics.tick,
+    activeChunks: chunks.getActiveChunks().length,
+    tkCount: physics.tkCount,
+    tkX: physics.tkX,
+    tkY: physics.tkY,
+    tkCompressed: physics.tkCompressed,
+    events,
+  };
+  ctx.postMessage(frame, [buffer]);
+}
+
+function processPreloadTurn(sessionId: number): void {
+  if (sessionId !== preloadSessionId || !preloadActive) {
+    return;
+  }
+
+  const total = preloadQueue.length;
+  let processedThisTurn = 0;
+  let generatedThisTurn = 0;
+  const turnStart = performance.now();
+
+  while (preloadIndex < total && processedThisTurn < 2) {
+    if (generatedThisTurn >= 1 && performance.now() - turnStart > 8) {
+      break;
+    }
+    const coord = preloadQueue[preloadIndex];
+    const res = chunks.prewarmChunk(coord.cx, coord.cy);
+    preloadIndex++;
+    processedThisTurn++;
+    if (res.loaded) {
+      generatedThisTurn++;
+    }
+
+    const done = preloadIndex >= total;
+    if (done) {
+      preloadActive = false;
+      preloadTimer = null;
+      // Post the completed RGBA8 snapshot before done:true so main thread
+      // immediately has real terrain cells (e.g. for findSurfaceY) on done.
+      emitFrameSnapshot(lastTimeOfDay, []);
+    }
+
+    const progress: WorkerLoadProgressMessage = {
+      type: 'load_progress',
+      centerCx: preloadCenterCx,
+      centerCy: preloadCenterCy,
+      radius: preloadRadius,
+      loaded: preloadIndex,
+      total,
+      tile: { cx: coord.cx, cy: coord.cy, color: res.color },
+      done,
+    };
+    ctx.postMessage(progress);
+
+    if (done) {
+      return;
+    }
+  }
+
+  preloadTimer = setTimeout(() => {
+    preloadTimer = null;
+    processPreloadTurn(sessionId);
+  }, 0);
+}
+
+function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 | 3): void {
+  if (preloadTimer !== null) {
+    clearTimeout(preloadTimer);
+    preloadTimer = null;
+  }
+  preloadSessionId++;
+  const sessionId = preloadSessionId;
+  lastPreloadX = centerX;
+  lastPreloadY = centerY;
+
+  const win = chunks.beginCenterWindow(centerX, centerY);
+  const targetRadius: 1 | 2 | 3 = radiusOverride ?? chunks.getRadius();
+  preloadQueue = getSpiralChunkOrder(win.centerCx, win.centerCy, targetRadius);
+  preloadIndex = 0;
+  preloadCenterCx = win.centerCx;
+  preloadCenterCy = win.centerCy;
+  preloadRadius = targetRadius;
+  preloadActive = true;
+
+  preloadTimer = setTimeout(() => {
+    preloadTimer = null;
+    processPreloadTurn(sessionId);
+  }, 0);
+}
+
+function prewarmFrontierRing(centerX: number, centerY: number): void {
+  const centerCx = Math.floor(centerX) >> CHUNK_SHIFT;
+  const centerCy = Math.floor(centerY) >> CHUNK_SHIFT;
+  const ringR = chunks.getRadius() + 1;
+  const ringLen = ringR * 8;
+
+  for (let i = 0; i < ringLen; i++) {
+    const idx = (frontierRingOffset + i) % ringLen;
+    let dx = 0;
+    let dy = 0;
+    const edgeLen = ringR * 2;
+    if (idx < edgeLen) {
+      dx = -ringR + idx;
+      dy = -ringR;
+    } else if (idx < edgeLen * 2) {
+      dx = ringR;
+      dy = -ringR + (idx - edgeLen);
+    } else if (idx < edgeLen * 3) {
+      dx = ringR - (idx - edgeLen * 2);
+      dy = ringR;
+    } else {
+      dx = -ringR;
+      dy = ringR - (idx - edgeLen * 3);
+    }
+
+    const cx = centerCx + dx;
+    const cy = centerCy + dy;
+    if (!chunks.isChunkCachedOrLoaded(cx, cy)) {
+      chunks.prewarmChunk(cx, cy);
+      frontierRingOffset = (idx + 1) % ringLen;
+      return;
+    }
+  }
+}
+
+ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
+  const cmd = ev.data;
+
+  switch (cmd.type) {
+    case 'init': {
+      chunks = new ChunkManager(cmd.seed, cmd.chunkRadius);
+      physics = new PhysicsEngine(chunks, cmd.structuralCollapse);
+      recycledBuffers.length = 0;
+      startPreload(cmd.centerX, cmd.centerY, 3);
+      break;
+    }
+
+    case 'return_buffer': {
+      if (cmd.buffer && cmd.buffer.byteLength > 0 && recycledBuffers.length < 3) {
+        recycledBuffers.push(cmd.buffer);
+      }
+      break;
+    }
+
+    case 'set_settings': {
+      const radiusChanged = chunks.getRadius() !== cmd.chunkRadius;
+      if (radiusChanged) {
+        chunks.setRadius(cmd.chunkRadius);
+        recycledBuffers.length = 0;
+      }
+      physics.structuralCollapse = cmd.structuralCollapse;
+      if (radiusChanged && preloadActive) {
+        startPreload(lastPreloadX, lastPreloadY, preloadRadius === 3 ? 3 : cmd.chunkRadius);
+      }
+      break;
+    }
+
+    case 'reset_world': {
+      chunks.setSeed(cmd.seed);
+      physics.resetState();
+      startPreload(cmd.centerX, cmd.centerY, 3);
+      break;
+    }
+
+    case 'preload': {
+      startPreload(cmd.centerX, cmd.centerY);
+      break;
+    }
+
+    case 'step': {
+      lastTimeOfDay = cmd.timeOfDay;
+      if (preloadActive) {
+        break;
+      }
+      chunks.updateCenter(cmd.centerX, cmd.centerY, undefined, 4);
+      const events = physics.step(cmd.weather);
+      if ((physics.tick & 3) === 0) {
+        prewarmFrontierRing(cmd.centerX, cmd.centerY);
+      }
+      emitFrameSnapshot(cmd.timeOfDay, events);
+      break;
+    }
+
+    case 'brush':
+      physics.applyBrush(cmd.x, cmd.y, cmd.radius, cmd.mat, cmd.shape, cmd.density);
+      break;
+
+    case 'line':
+      physics.applyLine(cmd.x0, cmd.y0, cmd.x1, cmd.y1, cmd.radius, cmd.mat);
+      break;
+
+    case 'rect':
+      physics.applyRect(cmd.x0, cmd.y0, cmd.x1, cmd.y1, cmd.mat, cmd.filled);
+      break;
+
+    case 'flood':
+      physics.applyFlood(cmd.x, cmd.y, cmd.mat, cmd.maxCells);
+      break;
+
+    case 'thermal_brush':
+      physics.applyThermalBrush(cmd.x, cmd.y, cmd.radius, cmd.deltaTemp);
+      break;
+
+    case 'wind_brush':
+      physics.applyWindBrush(cmd.x, cmd.y, cmd.radius, cmd.vx, cmd.vy);
+      break;
+
+    case 'gravity_flip':
+      physics.addGravityFlipZone(cmd.x, cmd.y, cmd.radius, cmd.durationTicks);
+      break;
+
+    case 'ray_heat':
+      physics.applyRayHeat(cmd.x0, cmd.y0, cmd.x1, cmd.y1, cmd.power, cmd.stage);
+      break;
+
+    case 'beam':
+      physics.applyBeam(cmd.x0, cmd.y0, cmd.x1, cmd.y1, cmd.width, cmd.power, cmd.stage);
+      break;
+
+    case 'cryo_cone':
+      physics.applyCryoCone(cmd.x, cmd.y, cmd.dirX, cmd.dirY, cmd.range, cmd.spread, cmd.power);
+      break;
+
+    case 'wind_cone':
+      physics.applyWindCone(cmd.x, cmd.y, cmd.dirX, cmd.dirY, cmd.range, cmd.spread, cmd.power);
+      break;
+
+    case 'shockwave':
+      physics.applyShockwave(cmd.x, cmd.y, cmd.radius, cmd.power, cmd.heat, cmd.stage);
+      break;
+
+    case 'aura':
+      physics.applyAura(cmd.x, cmd.y, cmd.radius, cmd.power, cmd.stage);
+      break;
+
+    case 'wake':
+      physics.applyWake(cmd.x, cmd.y, cmd.vx, cmd.vy, cmd.radius, cmd.power);
+      break;
+
+    case 'telekinesis_grip':
+      physics.updateTelekinesisGrip(
+        cmd.x,
+        cmd.y,
+        cmd.radius,
+        cmd.targetX,
+        cmd.targetY,
+        cmd.compress,
+        cmd.power,
+        cmd.stage
+      );
+      break;
+
+    case 'telekinesis_release':
+      physics.releaseTelekinesis(cmd.vx, cmd.vy, cmd.isMeteor, cmd.power);
+      break;
+
+    case 'gravity_well':
+      physics.applyGravityWell(cmd.x, cmd.y, cmd.radius, cmd.strength, cmd.release);
+      break;
+
+    case 'pebble_lift':
+      physics.applyPebbleLift(cmd.x, cmd.y, cmd.radius, cmd.strength);
+      break;
+
+    case 'lightning_bolt':
+      physics.applyLightningBolt(cmd.x0, cmd.y0, cmd.x1, cmd.y1, cmd.power, cmd.stage);
+      break;
+
+    case 'earth_pillar':
+      physics.applyEarthPillar(cmd.x, cmd.y, cmd.width, cmd.height, cmd.power, cmd.stage);
+      break;
+
+    case 'solar_flare':
+      physics.spawnSolarFlare(cmd.x, cmd.y, cmd.vx, cmd.vy, cmd.radius, cmd.power, cmd.stage);
+      break;
+
+    case 'void_rift':
+      physics.applyVoidRift(cmd.x, cmd.y, cmd.radius, cmd.power, cmd.stage);
+      break;
+  }
+};
