@@ -31,6 +31,16 @@ const { SimWorkerBridge } = await import('../src/sim/workerBridge.ts');
 /** Flushes the one microtask the bridge may queue after a handler fires. */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/**
+ * ErrorEvent is not a global in every Node runtime (GitHub Actions runners lack it),
+ * so build one when the constructor exists and fall back to the shape the bridge reads.
+ */
+function makeErrorEvent(message: string): ErrorEvent {
+  const Ctor = (globalThis as { ErrorEvent?: typeof ErrorEvent }).ErrorEvent;
+  if (typeof Ctor === 'function') return new Ctor('error', { message });
+  return { type: 'error', message } as unknown as ErrorEvent;
+}
+
 describe('SimWorkerBridge worker failure resilience', () => {
   beforeEach(() => {
     FakeWorker.instances.length = 0;
@@ -102,7 +112,7 @@ describe('SimWorkerBridge worker failure resilience', () => {
     expect(bridge.step(0, 0, 0.5, 'clear')).toBe(true);
 
     // Without this handler an uncaught worker exception would freeze physics forever.
-    worker.onerror?.(new ErrorEvent('error', { message: 'sim blew up' }));
+    worker.onerror?.(makeErrorEvent('sim blew up'));
 
     expect(bridge.isStepInFlight()).toBe(false);
     expect(bridge.getFatalError()).toBe('sim blew up');
@@ -125,7 +135,7 @@ describe('SimWorkerBridge worker failure resilience', () => {
     bridge.init(1, 2, true, 0, 0);
     finishPreload(worker);
     bridge.step(0, 0, 0.5, 'clear');
-    worker.onerror?.(new ErrorEvent('error', { message: 'boom' }));
+    worker.onerror?.(makeErrorEvent('boom'));
     await settle();
 
     // Main loop must keep ticking rather than hanging on a latched flag.
