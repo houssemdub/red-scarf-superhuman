@@ -1,8 +1,10 @@
 import { Mat } from '../sim/materials.ts';
 import type { InputManager } from '../input/inputManager.ts';
 import {
+  createDefaultCloneConfig,
   type ActionName,
   type CloneBehaviorState,
+  type CloneConfig,
   type CloneControlSnapshot,
   type CloneStance,
   type EvolutionStage,
@@ -137,15 +139,21 @@ export class CloneAgent {
   private readonly vInput = new CloneVirtualInput();
 
   private spawnedState = false;
-  private stanceState: CloneStance = 'friend';
-  private syncStageState = true;
+  private config: CloneConfig = createDefaultCloneConfig();
   private behaviorState: CloneBehaviorState = 'idle';
 
-  private aiTimer = 0;
+  private guardAnchorX = 0;
+  private guardAnchorY = 0;
+  private roamTargetX = 0;
+  private roamTargetY = 0;
+  private roamTimer = 0;
+
   private attackHoldTimer = 0;
   private attackCooldown = 0.6;
   private dashCooldown = 0;
   private hitCooldown = 0;
+  private forcedAttackTimer = 0;
+  private forcedShockwave = false;
   private orbitSign: 1 | -1 = -1;
   private strafePhase = 0;
   private lastAttackHeld = false;
@@ -164,43 +172,105 @@ export class CloneAgent {
   }
 
   public getStance(): CloneStance {
-    return this.stanceState;
+    return this.config.stance;
   }
 
   public getSyncStage(): boolean {
-    return this.syncStageState;
+    return this.config.syncStage;
   }
 
   public getBehavior(): CloneBehaviorState {
     return this.behaviorState;
   }
 
+  public getConfig(): CloneConfig {
+    return { ...this.config };
+  }
+
+  public patchConfig(patch: Partial<CloneConfig>): void {
+    const prevOrder = this.config.order;
+    this.config = {
+      ...this.config,
+      ...patch,
+      powerOutput: clamp(patch.powerOutput ?? this.config.powerOutput, 0, 100),
+      followDistance: clamp(patch.followDistance ?? this.config.followDistance, 16, 140),
+      manualStage: clamp(patch.manualStage ?? this.config.manualStage, 0, 10) as EvolutionStage,
+    };
+
+    if (patch.stance !== undefined) {
+      this.attackHoldTimer = 0;
+      this.attackCooldown = 0.25;
+    }
+    if (patch.order === 'guard' && prevOrder !== 'guard') {
+      this.guardAnchorX = this.controller.state.x;
+      this.guardAnchorY = this.controller.state.y;
+    }
+    if (patch.preferredPower && patch.preferredPower !== 'auto') {
+      this.powers.selectPower(patch.preferredPower);
+    }
+    if (patch.powerOutput !== undefined) {
+      this.controller.setPowerOutput(this.config.powerOutput);
+    }
+  }
+
+  public resetConfig(): void {
+    this.patchConfig(createDefaultCloneConfig());
+  }
+
   public setStance(stance: CloneStance): void {
-    this.stanceState = stance;
-    this.attackHoldTimer = 0;
-    this.attackCooldown = 0.25;
+    this.patchConfig({ stance });
   }
 
   public setSyncStage(sync: boolean): void {
-    this.syncStageState = sync;
+    this.patchConfig({ syncStage: sync });
+  }
+
+  public setAnchorHere(): void {
+    this.guardAnchorX = this.controller.state.x;
+    this.guardAnchorY = this.controller.state.y;
+    this.patchConfig({ order: 'guard' });
+  }
+
+  public triggerAttackBurst(): void {
+    if (!this.spawnedState) return;
+    if (this.config.preferredPower !== 'auto') {
+      this.powers.selectPower(this.config.preferredPower);
+    }
+    this.forcedAttackTimer = 0.75;
+  }
+
+  public triggerShockwave(): void {
+    if (!this.spawnedState) return;
+    this.forcedShockwave = true;
   }
 
   public spawnNear(heroX: number, heroY: number, facing: 1 | -1, world: WorldGridView): void {
     const offset = -facing * 26;
     const spawnPos = this.findClearSpot(heroX + offset, heroY - 6, world);
     this.controller.resetAt(spawnPos.x, spawnPos.y);
-    this.controller.state.flying = true;
+    this.controller.state.flying = this.config.flightMode !== 'grounded';
     this.controller.state.facing = facing;
-    this.controller.setPowerOutput(65);
-    this.powers.selectPower('ki_blast_barrage');
+    this.controller.setPowerOutput(this.config.powerOutput);
+    if (this.config.preferredPower !== 'auto') {
+      this.powers.selectPower(this.config.preferredPower);
+    } else {
+      this.powers.selectPower('ki_blast_barrage');
+    }
+
+    this.guardAnchorX = spawnPos.x;
+    this.guardAnchorY = spawnPos.y;
+    this.roamTargetX = spawnPos.x;
+    this.roamTargetY = spawnPos.y;
+    this.roamTimer = 0;
 
     this.spawnedState = true;
-    this.behaviorState = this.stanceState === 'enemy' ? 'hunting' : 'following';
-    this.aiTimer = 0;
+    this.behaviorState = this.config.stance === 'enemy' ? 'hunting' : 'following';
     this.attackHoldTimer = 0;
     this.attackCooldown = 0.5;
     this.dashCooldown = 0;
     this.hitCooldown = 0;
+    this.forcedAttackTimer = 0;
+    this.forcedShockwave = false;
     this.lastAttackHeld = false;
     this.prevX = spawnPos.x;
     this.prevY = spawnPos.y;
@@ -211,6 +281,8 @@ export class CloneAgent {
     this.spawnedState = false;
     this.behaviorState = 'idle';
     this.attackHoldTimer = 0;
+    this.forcedAttackTimer = 0;
+    this.forcedShockwave = false;
     this.lastAttackHeld = false;
   }
 
@@ -224,19 +296,23 @@ export class CloneAgent {
     this.controller.state.y = spot.y;
     this.controller.state.vx = 0;
     this.controller.state.vy = 0;
-    this.controller.state.flying = true;
+    this.controller.state.flying = this.config.flightMode !== 'grounded';
     this.controller.scarf.reset(spot.x, spot.y - 2.6);
+    this.guardAnchorX = spot.x;
+    this.guardAnchorY = spot.y;
     this.stuckTimer = 0;
   }
 
   public getSnapshot(): CloneControlSnapshot {
     return {
       spawned: this.spawnedState,
-      stance: this.stanceState,
-      syncStage: this.syncStageState,
       behavior: this.behaviorState,
       stage: this.controller.state.evolutionStage,
       power: this.powers.activePower,
+      x: Math.round(this.controller.state.x),
+      y: Math.round(this.controller.state.y),
+      speed: Math.round(this.controller.state.speed),
+      config: { ...this.config },
     };
   }
 
@@ -264,7 +340,13 @@ export class CloneAgent {
     return null;
   }
 
+  private pickPower(fallback: PowerId): PowerId {
+    if (this.config.preferredPower !== 'auto') return this.config.preferredPower;
+    return fallback;
+  }
+
   private chooseEnemyPower(dist: number): PowerId {
+    if (this.config.preferredPower !== 'auto') return this.config.preferredPower;
     if (dist < 28) return Math.random() < 0.5 ? 'shockwave' : 'cryo_breath';
     if (dist > 85 && Math.random() < 0.45) return 'energy_beam';
     return ENEMY_POWERS[Math.floor(Math.random() * ENEMY_POWERS.length)];
@@ -291,22 +373,31 @@ export class CloneAgent {
 
     const safeDt = Math.min(dt, 0.05);
     const s = this.controller.state;
-    this.aiTimer += safeDt;
     this.strafePhase += safeDt * 1.8;
     this.attackCooldown = Math.max(0, this.attackCooldown - safeDt);
     this.dashCooldown = Math.max(0, this.dashCooldown - safeDt);
     this.hitCooldown = Math.max(0, this.hitCooldown - safeDt);
+    this.forcedAttackTimer = Math.max(0, this.forcedAttackTimer - safeDt);
 
-    // Sync evolution stage smoothly if enabled
-    if (this.syncStageState) {
-      const targetStage = hero.stage;
-      if (s.evolutionStage !== targetStage) {
-        s.maxUnlockedStage = Math.max(s.maxUnlockedStage, targetStage) as EvolutionStage;
-        s.evolutionStage = targetStage;
-      }
+    // Apply Power Output & Evolution Stage config
+    this.controller.setPowerOutput(this.config.powerOutput);
+    const targetStage = this.config.syncStage ? hero.stage : this.config.manualStage;
+    if (s.evolutionStage !== targetStage) {
+      s.maxUnlockedStage = Math.max(s.maxUnlockedStage, targetStage) as EvolutionStage;
+      s.evolutionStage = targetStage;
     }
 
     this.vInput.beginTick();
+
+    // Sync Protective Aura toggle
+    if (this.config.auraActive !== s.auraActive) {
+      this.vInput.tap('aura');
+    }
+
+    if (this.forcedShockwave) {
+      this.vInput.tap('shockwave');
+      this.forcedShockwave = false;
+    }
 
     const dxHero = hero.x - s.x;
     const dyHero = hero.y - s.y;
@@ -326,16 +417,27 @@ export class CloneAgent {
     let aimY = hero.y - 4;
     let moveTargetX = s.x;
     let moveTargetY = s.y;
-    let wantMeditate = false;
+    let wantMeditate = this.config.forceMeditate;
     let wantSprint = false;
     let wantFly = s.flying;
 
-    // 1. Check immediate hazard under/around clone
-    const selfHazard = this.scanNearbyHazard(s.x, s.y + 4, 10, world);
+    const cdMult = this.config.aggression === 'hyper' ? 0.35 : this.config.aggression === 'passive' ? 99 : 1.0;
+    const canAutoAttack = this.config.aggression !== 'passive';
 
-    // 2. Long-distance recovery
-    const maxRange = this.stanceState === 'friend' ? 240 : 360;
-    if (distHero > maxRange || this.stuckTimer > 2.4) {
+    const selfHazard = this.config.avoidHazards ? this.scanNearbyHazard(s.x, s.y + 4, 10, world) : null;
+    const maxRange = this.config.stance === 'friend' ? Math.max(190, this.config.followDistance * 4.5) : 360;
+
+    if (this.config.forceMeditate) {
+      this.behaviorState = 'meditating';
+      moveTargetX = s.x;
+      moveTargetY = s.y;
+      wantMeditate = true;
+    } else if (
+      this.config.autoRecover &&
+      this.config.order !== 'guard' &&
+      this.config.order !== 'roam' &&
+      (distHero > maxRange || this.stuckTimer > 2.4)
+    ) {
       this.behaviorState = 'recovering';
       if (this.dashCooldown <= 0 && distHero > 90) {
         this.powers.selectPower('instant_transmission');
@@ -347,54 +449,102 @@ export class CloneAgent {
         this.stuckTimer = 0;
       } else {
         wantFly = true;
-        wantSprint = true;
-        moveTargetX = hero.x - hero.facing * 32;
+        wantSprint = this.config.supersonicRush;
+        moveTargetX = hero.x - hero.facing * this.config.followDistance;
         moveTargetY = hero.y - 12;
       }
-    } else if (this.stanceState === 'friend') {
-      // --- FRIEND AI ---
-      const heroHazard = this.scanNearbyHazard(hero.x, hero.y + 4, 24, world);
-      if (hero.meditating && distHero < 85 && !heroHazard && !hero.attacking) {
+    } else if (this.config.order === 'guard') {
+      // --- GUARD / STAY HERE ORDER ---
+      this.behaviorState = 'guarding';
+      moveTargetX = this.guardAnchorX;
+      moveTargetY = this.guardAnchorY;
+      wantFly = Math.abs(moveTargetY - s.y) > 8;
+      if (this.config.stance === 'enemy' && canAutoAttack && distHero < 140) {
+        this.behaviorState = 'attacking';
+        aimX = hero.x + hero.vx * 0.12;
+        aimY = hero.y - 4;
+        if (this.attackHoldTimer <= 0 && this.attackCooldown <= 0) {
+          this.powers.selectPower(this.chooseEnemyPower(distHero));
+          this.attackHoldTimer = 0.65;
+          this.attackCooldown = 0.8 * cdMult;
+        }
+      }
+    } else if (this.config.order === 'roam') {
+      // --- ROAM / EXPLORE ORDER ---
+      this.behaviorState = 'roaming';
+      this.roamTimer -= safeDt;
+      if (this.roamTimer <= 0 || Math.hypot(this.roamTargetX - s.x, this.roamTargetY - s.y) < 14) {
+        this.roamTimer = 2.5 + Math.random() * 2.5;
+        this.roamTargetX = s.x + (Math.random() - 0.5) * 140;
+        this.roamTargetY = hero.y - 12 + (Math.random() - 0.5) * 44;
+      }
+      moveTargetX = this.roamTargetX;
+      moveTargetY = this.roamTargetY;
+      wantFly = true;
+      wantSprint = this.config.supersonicRush && Math.hypot(moveTargetX - s.x, moveTargetY - s.y) > 65;
+      aimX = moveTargetX;
+      aimY = moveTargetY;
+    } else if (this.config.order === 'mirror') {
+      // --- MIRROR HERO ORDER ---
+      this.behaviorState = 'mirroring';
+      moveTargetX = hero.x - hero.facing * this.config.followDistance;
+      moveTargetY = hero.y - 6;
+      wantFly = hero.flying;
+      wantMeditate = hero.meditating;
+      aimX = hero.aimX;
+      aimY = hero.aimY;
+      if (hero.attacking && canAutoAttack) {
+        if (this.config.preferredPower !== 'auto') {
+          this.powers.selectPower(this.config.preferredPower);
+        }
+        wantAttack = true;
+      }
+    } else if (this.config.stance === 'friend') {
+      // --- FRIEND AI (auto / follow / aggressive) ---
+      const heroHazard = this.config.avoidHazards ? this.scanNearbyHazard(hero.x, hero.y + 4, 24, world) : null;
+      const followDist = this.config.order === 'follow' ? Math.min(28, this.config.followDistance) : this.config.followDistance;
+
+      if (hero.meditating && distHero < 95 && !heroHazard && !hero.attacking && this.config.order !== 'aggressive') {
         this.behaviorState = 'meditating';
         wantMeditate = true;
-        moveTargetX = hero.x - hero.facing * 28;
+        moveTargetX = hero.x - hero.facing * Math.min(30, followDist);
         moveTargetY = hero.y;
-      } else if (heroHazard) {
+      } else if (heroHazard && canAutoAttack && this.config.order !== 'follow') {
         this.behaviorState = 'assisting';
-        this.powers.selectPower('cryo_breath');
+        this.powers.selectPower(this.pickPower('cryo_breath'));
         aimX = heroHazard.x;
         aimY = heroHazard.y;
         moveTargetX = heroHazard.x - Math.sign(heroHazard.x - s.x || 1) * 26;
         moveTargetY = heroHazard.y - 18;
         wantFly = true;
         wantAttack = true;
-      } else if (hero.attacking && distHero < 140) {
+      } else if ((hero.attacking || this.config.order === 'aggressive') && canAutoAttack && distHero < 160) {
         this.behaviorState = 'assisting';
         if (this.attackCooldown <= 0 && this.attackHoldTimer <= 0) {
-          this.powers.selectPower(Math.random() < 0.65 ? 'ki_blast_barrage' : 'heat_vision');
+          this.powers.selectPower(this.pickPower(Math.random() < 0.65 ? 'ki_blast_barrage' : 'heat_vision'));
           this.attackHoldTimer = 0.55;
-          this.attackCooldown = 0.45;
+          this.attackCooldown = 0.45 * cdMult;
         }
-        aimX = hero.aimX;
-        aimY = hero.aimY;
-        moveTargetX = hero.x - hero.facing * 36;
+        aimX = hero.attacking ? hero.aimX : hero.x + hero.facing * 50;
+        aimY = hero.attacking ? hero.aimY : hero.y - 4;
+        moveTargetX = hero.x - hero.facing * followDist;
         moveTargetY = hero.y - 14;
         wantFly = hero.flying || Math.abs(dyHero) > 14;
       } else {
         this.behaviorState = 'following';
-        const wingX = hero.x - hero.facing * 40;
+        const wingX = hero.x - hero.facing * followDist;
         const wingY = hero.flying ? hero.y - 10 + Math.sin(this.strafePhase) * 4 : hero.y - 4;
         moveTargetX = wingX;
         moveTargetY = wingY;
-        wantFly = hero.flying || Math.abs(moveTargetY - s.y) > 18 || distHero > 75;
-        wantSprint = distHero > 90;
+        wantFly = hero.flying || Math.abs(moveTargetY - s.y) > 18 || distHero > followDist + 30;
+        wantSprint = this.config.supersonicRush && distHero > followDist + 45;
         aimX = hero.x + hero.facing * 36;
         aimY = hero.y - 4;
 
         // Clear rock wall blocking path to hero
         const stepDir = Math.sign(moveTargetX - s.x);
-        if (stepDir !== 0 && world.isSolid(s.x + stepDir * 8, s.y - 2) && distHero > 35) {
-          this.powers.selectPower('heat_vision');
+        if (canAutoAttack && stepDir !== 0 && world.isSolid(s.x + stepDir * 8, s.y - 2) && distHero > 35) {
+          this.powers.selectPower(this.pickPower('heat_vision'));
           aimX = s.x + stepDir * 18;
           aimY = s.y - 2;
           wantAttack = true;
@@ -409,22 +559,21 @@ export class CloneAgent {
 
       if (Math.random() < 0.012) this.orbitSign = (this.orbitSign * -1) as 1 | -1;
 
-      const desiredDist = 52;
+      const desiredDist = this.config.order === 'aggressive' ? 36 : clamp(this.config.followDistance, 30, 95);
       const dirX = distHero > 1 ? dxHero / distHero : 1;
-      const dirY = distHero > 1 ? dyHero / distHero : 0;
 
       if (distHero > 95) {
         this.behaviorState = 'hunting';
         wantFly = true;
-        wantSprint = true;
-        moveTargetX = hero.x - dirX * 45;
+        wantSprint = this.config.supersonicRush;
+        moveTargetX = hero.x - dirX * desiredDist;
         moveTargetY = hero.y - 14;
-        if (this.dashCooldown <= 0 && distHero > 115) {
+        if (canAutoAttack && this.dashCooldown <= 0 && distHero > 115) {
           this.powers.selectPower('blink_dash');
           aimX = hero.x + this.orbitSign * 38;
           aimY = hero.y - 10;
           wantAttack = true;
-          this.dashCooldown = 2.6;
+          this.dashCooldown = 2.6 * Math.max(0.5, cdMult);
         }
       } else {
         this.behaviorState = 'attacking';
@@ -433,19 +582,18 @@ export class CloneAgent {
         const flankY = hero.y - 14 + Math.sin(this.strafePhase * 1.3) * 16;
         moveTargetX = flankX;
         moveTargetY = flankY;
-        wantSprint = distHero < 22;
+        wantSprint = this.config.supersonicRush && (distHero < 22 || this.config.order === 'aggressive');
 
-        if (this.attackHoldTimer <= 0 && this.attackCooldown <= 0) {
+        if (canAutoAttack && this.attackHoldTimer <= 0 && this.attackCooldown <= 0) {
           const picked = this.chooseEnemyPower(distHero);
           this.powers.selectPower(picked);
           const isCharge = picked === 'energy_beam' || picked === 'solar_flare' || picked === 'frieza_supernova';
           this.attackHoldTimer = isCharge ? 0.85 : picked === 'shockwave' || picked === 'lightning_strike' ? 0.12 : 0.65;
-          this.attackCooldown = isCharge ? 1.35 : 0.75;
+          this.attackCooldown = (isCharge ? 1.35 : 0.75) * cdMult;
         }
       }
 
-      // Evasive dash if hero is firing directly at clone
-      if (hero.attacking && distHero < 80 && this.dashCooldown <= 0 && Math.random() < 0.08) {
+      if (canAutoAttack && hero.attacking && distHero < 80 && this.dashCooldown <= 0 && Math.random() < 0.08) {
         this.powers.selectPower('blink_dash');
         aimX = s.x + this.orbitSign * 42;
         aimY = s.y - 20;
@@ -454,10 +602,24 @@ export class CloneAgent {
       }
     }
 
-    // Active attack burst timer
+    // Active or forced attack burst timer
     if (this.attackHoldTimer > 0) {
       this.attackHoldTimer = Math.max(0, this.attackHoldTimer - safeDt);
       wantAttack = true;
+    }
+    if (this.forcedAttackTimer > 0) {
+      wantAttack = true;
+      if (this.config.stance === 'friend') {
+        aimX = hero.aimX;
+        aimY = hero.aimY;
+      }
+    }
+
+    // Flight mode override
+    if (this.config.flightMode === 'always_fly') {
+      wantFly = true;
+    } else if (this.config.flightMode === 'grounded') {
+      wantFly = false;
     }
 
     // Hazard escape overrides move target
@@ -482,7 +644,7 @@ export class CloneAgent {
       }
       if (wantFly && !s.flying) {
         this.vInput.tap('jump');
-      } else if (!wantFly && s.flying && Math.abs(steerDy) < 10 && world.isSolid(s.x, s.y + 12)) {
+      } else if (!wantFly && s.flying && (this.config.flightMode === 'grounded' || (Math.abs(steerDy) < 10 && world.isSolid(s.x, s.y + 12)))) {
         this.vInput.tap('jump');
       }
 
@@ -490,12 +652,11 @@ export class CloneAgent {
         if (steerDy < -4) this.vInput.hold('up');
         else if (steerDy > 6) this.vInput.hold('down');
       } else if (steerDx !== 0) {
-        // Grounded: jump over 1..6 cell ledges ahead
         const lookDir = Math.sign(steerDx);
         if (world.isSolid(s.x + lookDir * 6, s.y + 3) || world.isSolid(s.x + lookDir * 9, s.y)) {
           if (!world.isSolid(s.x + lookDir * 6, s.y - 10)) {
             this.vInput.tap('jump');
-          } else {
+          } else if (this.config.flightMode !== 'grounded') {
             this.vInput.tap('jump');
             this.vInput.hold('up');
           }
@@ -538,7 +699,7 @@ export class CloneAgent {
     let heroImpulseVy = 0;
     let shake = 0;
 
-    if (this.stanceState === 'enemy' && this.hitCooldown <= 0) {
+    if (this.config.stance === 'enemy' && this.hitCooldown <= 0) {
       let hitStrength = 0;
       for (const cmd of pOut.commands) {
         if (cmd.type === 'shockwave') {
@@ -569,7 +730,7 @@ export class CloneAgent {
     }
 
     // Check if Hero's attack hit near Enemy clone -> knockback clone
-    if (this.stanceState === 'enemy' && hero.attacking) {
+    if (this.config.stance === 'enemy' && hero.attacking) {
       const distHeroAim = pointToSegmentDist(s.x, s.y - 4, hero.x, hero.y - 4, hero.aimX, hero.aimY);
       if (distHeroAim <= 10 && Math.hypot(hero.x - s.x, hero.y - s.y) < 160) {
         const kx = s.x - hero.x;

@@ -28,7 +28,7 @@ Each cell in a `128×128` chunk (`16,384` cells = `64 KB` per chunk) is stored a
 
 ### Rendering & Coordinate Alignment
 - **Layer 1 (`WebGLRenderer`):** Fullscreen WebGL2 shader sampling `u_gridTex` (`NEAREST`) + `256×2` `u_matLut`, sky/starfield gradients, cavern backdrop, blackbody thermal incandescence (`>450°C`), and toggleable half-res separable Gaussian bloom FBO. Receives `zoom * viewDpr` to align physical pixels with Layer 2.
-- **Layer 2 (`OverlayRenderer`):** Canvas 2D with `imageSmoothingEnabled = false` and `setTransform(dpr, 0, 0, dpr, 0, 0)`. Draws world-grid pixel-art protagonist (`13–14` cells tall), 16-node Verlet red scarf, optional autonomous Blue-Scarf Clone (`CloneAgent` with cobalt-blue scarf), 11 transformation auras, 29 power VFX, and pixel wildlife sprites.
+- **Layer 2 (`OverlayRenderer`):** Canvas 2D with `imageSmoothingEnabled = false` and `setTransform(dpr, 0, 0, dpr, 0, 0)`. Draws world-grid pixel-art protagonist (`13–14` cells tall), 16-node Verlet red scarf, optional autonomous Blue-Scarf Clone (`CloneAgent` with 6 AI directives, Friend/Enemy stances, and 6 scarf palettes), 11 transformation auras, 29 power VFX, and pixel wildlife sprites.
 
 ### Vertical World Strata (`src/types.ts`, `src/world/worldGen.ts`)
 - `wy < -1400` (`Y_SPACE`): Outer Space (`0.0g`), asteroids, comet ice, moonlets, space dust.

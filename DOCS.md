@@ -39,7 +39,7 @@ Red-Scarf/
 │   │   ├── worker.ts           # Dedicated physics Web Worker
 │   │   └── workerBridge.ts     # Transferable ping-pong bridge & WorldGridView
 │   ├── ui/
-│   │   ├── cloneMenu.ts        # Clone Control Menu (Spawn, Friend/Enemy stance, Recall)
+│   │   ├── cloneMenu.ts        # Clone Control Menu (Spawn, Friend/Enemy, AI directives, powers, scarf)
 │   │   ├── hud.ts              # Minimalist telemetry, power bar, Radial Wheel
 │   │   ├── loadingScreen.ts    # Minecraft-style spiral chunk grid loader
 │   │   ├── sandboxDrawer.ts    # Material brushes, geometry tools, weather/time/teleports

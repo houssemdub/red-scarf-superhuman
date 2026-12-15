@@ -589,12 +589,41 @@ function bootstrap(): void {
       sound.playBlink();
       cloneMenu.update(cloneAgent.getSnapshot());
     },
-    onChangeStance: (stance) => {
-      cloneAgent.setStance(stance);
+    onSwapPlaces: () => {
+      if (!cloneAgent.isSpawned()) return;
+      const hx = player.state.x;
+      const hy = player.state.y;
+      const cx = cloneAgent.controller.state.x;
+      const cy = cloneAgent.controller.state.y;
+      player.state.x = cx;
+      player.state.y = cy;
+      player.scarf.reset(cx, cy - 2.6, player.state.facing);
+      cloneAgent.controller.state.x = hx;
+      cloneAgent.controller.state.y = hy;
+      cloneAgent.controller.scarf.reset(hx, hy - 2.6, cloneAgent.controller.state.facing);
+      sound.playBlink();
+      extraRings.push({ x: hx, y: hy - 4, radius: 3, maxRadius: 20, alpha: 0.85, color: '#38a8ff', lineWidth: 2 });
+      extraRings.push({ x: cx, y: cy - 4, radius: 3, maxRadius: 20, alpha: 0.85, color: '#ef2b34', lineWidth: 2 });
       cloneMenu.update(cloneAgent.getSnapshot());
     },
-    onToggleSyncStage: (sync) => {
-      cloneAgent.setSyncStage(sync);
+    onAnchorHere: () => {
+      cloneAgent.setAnchorHere();
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onTriggerAttack: () => {
+      cloneAgent.triggerAttackBurst();
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onTriggerShockwave: () => {
+      cloneAgent.triggerShockwave();
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onPatchConfig: (patch) => {
+      cloneAgent.patchConfig(patch);
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onResetConfig: () => {
+      cloneAgent.resetConfig();
       cloneMenu.update(cloneAgent.getSnapshot());
     },
   });
@@ -1260,12 +1289,14 @@ function bootstrap(): void {
       settings.graphics.afterimages
     );
 
+    const cloneSnap = cloneAgent.getSnapshot();
     let cloneOverlay: OverlayCloneState | null = null;
-    if (cloneAgent.isSpawned()) {
+    if (cloneSnap.spawned) {
       const cs = cloneAgent.controller.state;
       const cloneConverted = convertActiveVfxToOverlay(cloneVfxList, sim, [], []);
+      const showCloneAfter = settings.graphics.afterimages && cloneSnap.config.showAfterimages;
       cloneOverlay = {
-        stance: cloneAgent.getStance(),
+        stance: cloneSnap.config.stance,
         vfx: cloneConverted.overlayVfx,
         actor: {
           x: cs.x,
@@ -1285,13 +1316,13 @@ function bootstrap(): void {
             nodes: cloneAgent.controller.scarf.nodes,
             widthBase: 2.0,
           },
-          scarfColor: 'blue',
+          scarfColor: cloneSnap.config.scarfStyle,
           afterimages: buildAfterimages(
             cloneAgent.controller.rig.afterimages,
             cs.evolutionStage,
-            settings.graphics.afterimages
+            showCloneAfter
           ),
-          showAfterimages: settings.graphics.afterimages,
+          showAfterimages: showCloneAfter,
         },
       };
     }
@@ -1353,7 +1384,6 @@ function bootstrap(): void {
     const hoverInfo = sim.inspect(Math.floor(input.mouseWorldX), Math.floor(input.mouseWorldY));
     const inspectInfo = inspectActive ? hoverInfo : null;
 
-    const cloneSnap = cloneAgent.getSnapshot();
     cloneMenu.update(cloneSnap);
 
     // Update unslopped HUD
@@ -1379,7 +1409,7 @@ function bootstrap(): void {
       zoom: settings.graphics.zoom,
       cloneMenuOpen: cloneMenu.isOpen(),
       cloneSpawned: cloneSnap.spawned,
-      cloneStance: cloneSnap.stance,
+      cloneStance: cloneSnap.config.stance,
     });
 
     input.endFrame();

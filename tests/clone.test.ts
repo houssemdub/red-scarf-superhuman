@@ -118,4 +118,42 @@ describe('CloneAgent (Autonomous Blue-Scarf Clone)', () => {
     expect(['hunting', 'attacking']).toContain(clone.getBehavior());
     expect(sawAttack).toBe(true);
   });
+
+  it('supports expanded controls: manual stage, preferred power, guard/mirror orders, aura, meditate, and reset', () => {
+    const world = createFlatWorld(40);
+    const clone = new CloneAgent();
+    clone.spawnNear(0, 33, 1, world);
+
+    clone.patchConfig({
+      syncStage: false,
+      manualStage: 7,
+      powerOutput: 90,
+      preferredPower: 'lightning_strike',
+      auraActive: true,
+      forceMeditate: true,
+      scarfStyle: 'cyan',
+    });
+
+    const hero = makeHero({ stage: 1 });
+    clone.update(hero, world, 1 / 60);
+
+    expect(clone.controller.state.evolutionStage).toBe(7);
+    expect(clone.controller.state.powerOutput).toBe(90);
+    expect(clone.controller.state.auraActive).toBe(true);
+    expect(clone.controller.state.meditating).toBe(true);
+    expect(clone.getBehavior()).toBe('meditating');
+    expect(clone.powers.activePower).toBe('lightning_strike');
+
+    clone.patchConfig({ forceMeditate: false, order: 'mirror', aggression: 'passive' });
+    clone.update(makeHero({ attacking: true }), world, 1 / 60);
+    expect(clone.getBehavior()).toBe('mirroring');
+
+    clone.setAnchorHere();
+    expect(clone.getConfig().order).toBe('guard');
+
+    clone.resetConfig();
+    expect(clone.getStance()).toBe('friend');
+    expect(clone.getConfig().scarfStyle).toBe('blue');
+    expect(clone.getConfig().order).toBe('auto');
+  });
 });

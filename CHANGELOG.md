@@ -4,6 +4,7 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 
 ## [Unreleased]
 
+- **Expanded Clone Control Suite:** Added AI Directives (`Auto`, `Follow`, `Guard`, `Roam`, `Mirror`, `Aggro`), Aggression (`Passive`, `Balanced`, `Hyper`), Flight Stance (`Auto`, `Always Fly`, `Grounded`), Manual Stage stepper (`0–10`), Power Output & Spacing sliders, 29-Power Loadout selector, instant `Swap Places` / `Anchor` / `Fire Power` / `Sonic Clap` commands, Tactical Switches (`Protective Aura`, `Force Meditate`, `Auto-Recover`, `Hazard Dodge`, `Supersonic Rush`, `Afterimages`), and 6 Scarf Palette presets (`Blue` default).
 - **Autonomous Blue-Scarf Clone:** Added a Clone Control Menu (`CLONE` button in top-right HUD) to spawn/despawn a single smart autonomous clone with a cobalt-blue 16-node Verlet scarf, **Friend** mode by default (follows, meditates, clears blocking terrain, cools hazards, and assists attacks) and toggleable **Enemy** rival mode with combat powers and knockback clashes.
 - **Removed Power Categories:** Simplified the `Tab` Radial Wheel to a single-ring 29-power selector without category rings or labels.
 - **Streamlined Power Roster (29 total):** Removed 17 powers (`ultra_instinct`, `time_stasis`, `thermal_inversion`, `final_flash`, `special_beam`, `black_kamehameha`, `galick_gun`, `dragon_fist`, `destructo_disc`, `seismic_slam`, `stardust_breaker`, `evil_containment`, `matter_transmute`, `acid_beam`, `nature_bloom`, `earth_pillar`, `sandstorm`) and always start with a random world seed.

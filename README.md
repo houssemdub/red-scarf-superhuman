@@ -26,7 +26,7 @@
 - **Peaceful by Default, Rival Optional:** Pure tactile exploration, elemental chain reactions, and self-mastery — or spawn a smart Blue-Scarf Clone (**Friend** by default, switchable to **Enemy** rival).
 - **Pixel-Art IK Hero & 16-Node Verlet Scarf:** World-grid-locked stickman silhouette, responsive locomotion, super-launches, 3-point landings, and **`M` Meditation Pose**.
 - **11 Evolution Stages & 29 Powers:** Transform (`T`/`G`/`Hold C`) from Base Form through X Scarlet Zenith and wield all 29 abilities via the slow-motion **`Tab` Radial Wheel**.
-- **Autonomous Blue-Scarf Clone:** Spawn a single smart AI clone (`CLONE` menu in top-right HUD) wearing a blue scarf — loyal **Friend** wingman by default, or switchable to **Enemy** rival combatant.
+- **Autonomous Blue-Scarf Clone:** Spawn a single smart AI clone (`CLONE` menu in top-right HUD) wearing a blue scarf (plus 5 unlockable palette presets) — loyal **Friend** wingman by default or **Enemy** rival combatant, with 6 AI directives (`Auto`, `Follow`, `Guard`, `Roam`, `Mirror`, `Aggro`), aggression/flight stances, manual stage & power output sliders, 29-power loadout lock, `Swap`/`Anchor`/`Fire`/`Clap` commands, and tactical switches.
 - **Minecraft-Style Session Persistence:** `11×11` (121-chunk) spiral preloader + `9×9` loaded world window with directional prewarming, RLE in-session chunks (destroyed terrain never regenerates until tab close or `Reset World`), and configurable bedrock World Border.
 - **Snappy Falling-Sand Physics:** Gravity-accelerated falling powders & fluids, natural water equalization, thermal phase loops, electricity, and non-blocking clouds, smoke, snow, and dust.
 
@@ -52,7 +52,7 @@
 | Transform Up / Down / Charge | `T` / `G` / `Hold C` | Cycle through all 11 Evolution Stages |
 | Power Output (`0–100`) | `Scroll` / `1`–`0` | Continuous precision throttling |
 | Sandbox Tools / Settings | `B` / `Esc` | Brushes, weather, time, teleports, World Border & Reset World |
-| Clone Control Menu | `CLONE` button (top-right HUD) | Spawn/despawn single Blue-Scarf Clone, switch `Friend` / `Enemy`, Recall, Sync Stage |
+| Clone Control Menu | `CLONE` button (top-right HUD) | Spawn/despawn Blue-Scarf Clone, Friend/Enemy, AI directives, powers, stage, aura, scarf palette |
 
 ---
 
@@ -61,7 +61,7 @@
 ```bash
 npm install
 npm run dev       # Local dev server (http://localhost:5173)
-npm test          # Run Vitest unit & physics suite (97 tests)
+npm test          # Run Vitest unit & physics suite (98 tests)
 npm run build     # Typecheck + production static bundle in ./dist
 npm run preview   # Preview ./dist locally
 ```

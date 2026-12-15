@@ -435,22 +435,75 @@ export const Y_DEEP_CORE = 1600;
 
 export type CloneStance = 'friend' | 'enemy';
 
+export type CloneOrderMode = 'auto' | 'follow' | 'guard' | 'roam' | 'mirror' | 'aggressive';
+
+export type CloneAggression = 'passive' | 'balanced' | 'hyper';
+
+export type CloneFlightMode = 'auto' | 'always_fly' | 'grounded';
+
+export type CloneScarfStyle = 'blue' | 'cyan' | 'violet' | 'gold' | 'emerald' | 'silver';
+
 export type CloneBehaviorState =
   | 'idle'
   | 'following'
+  | 'guarding'
+  | 'roaming'
+  | 'mirroring'
   | 'assisting'
   | 'meditating'
   | 'hunting'
   | 'attacking'
   | 'recovering';
 
+export interface CloneConfig {
+  stance: CloneStance;
+  order: CloneOrderMode;
+  aggression: CloneAggression;
+  flightMode: CloneFlightMode;
+  syncStage: boolean;
+  manualStage: EvolutionStage;
+  powerOutput: number;
+  preferredPower: PowerId | 'auto';
+  followDistance: number;
+  auraActive: boolean;
+  forceMeditate: boolean;
+  autoRecover: boolean;
+  avoidHazards: boolean;
+  supersonicRush: boolean;
+  showAfterimages: boolean;
+  scarfStyle: CloneScarfStyle;
+}
+
+export function createDefaultCloneConfig(): CloneConfig {
+  return {
+    stance: 'friend',
+    order: 'auto',
+    aggression: 'balanced',
+    flightMode: 'auto',
+    syncStage: true,
+    manualStage: 0,
+    powerOutput: 65,
+    preferredPower: 'auto',
+    followDistance: 40,
+    auraActive: false,
+    forceMeditate: false,
+    autoRecover: true,
+    avoidHazards: true,
+    supersonicRush: true,
+    showAfterimages: true,
+    scarfStyle: 'blue',
+  };
+}
+
 export interface CloneControlSnapshot {
   spawned: boolean;
-  stance: CloneStance;
-  syncStage: boolean;
   behavior: CloneBehaviorState;
   stage: EvolutionStage;
   power: PowerId;
+  x: number;
+  y: number;
+  speed: number;
+  config: CloneConfig;
 }
 
 export function getGravityAtY(wy: number): number {

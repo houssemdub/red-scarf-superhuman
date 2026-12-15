@@ -1,5 +1,6 @@
 import {
   EVOLUTION_STAGES,
+  type CloneScarfStyle,
   type EvolutionStage,
   type SandboxToolType,
   type WeatherType,
@@ -291,7 +292,7 @@ export interface OverlayActorView {
   transformBurstTimer?: number;
   rig: OverlayRigView;
   scarf: OverlayScarfView;
-  scarfColor?: 'red' | 'blue';
+  scarfColor?: 'red' | CloneScarfStyle;
   afterimages?: readonly OverlayAfterimage[];
   showAfterimages?: boolean;
 }
@@ -1655,23 +1656,71 @@ export class OverlayRenderer {
     stage: EvolutionStage,
     speed: number,
     timeSec: number,
-    scarfColor: 'red' | 'blue' = 'red'
+    scarfColor: 'red' | CloneScarfStyle = 'red'
   ): void {
     const nodes = scarf.nodes;
     const n = nodes ? nodes.length : 0;
     if (n < 2) return;
 
     const stageMeta = EVOLUTION_STAGES[stage];
-    const isBlue = scarfColor === 'blue';
-    const brightEdge = isBlue
-      ? stage === 10 ? '#5ce1ff' : stage === 3 ? '#4dc4ff' : '#38a8ff'
-      : stage === 10 ? '#ff3352' : stage === 3 ? '#ff4250' : '#e31c25';
-    const coreCrimson = isBlue
-      ? stage === 10 ? '#2498ff' : stage === 3 ? '#1e7eff' : '#1668e6'
-      : stage === 10 ? '#ff1439' : stage === 3 ? '#e61c2b' : '#ba121b';
-    const shadowFold = isBlue
-      ? stage === 3 || stage === 10 ? '#0b3e96' : '#0a2f7a'
-      : stage === 3 || stage === 10 ? '#8f0a16' : '#780910';
+    const palettes: Record<
+      'red' | CloneScarfStyle,
+      { bright: string; core: string; shadow: string; glowA: string; glowB: string }
+    > = {
+      red: {
+        bright: stage === 10 ? '#ff3352' : stage === 3 ? '#ff4250' : '#e31c25',
+        core: stage === 10 ? '#ff1439' : stage === 3 ? '#e61c2b' : '#ba121b',
+        shadow: stage === 3 || stage === 10 ? '#8f0a16' : '#780910',
+        glowA: stage === 10 ? '#ff1439' : '#ff2436',
+        glowB: stage === 10 ? '#fff5d6' : '#ff5c6a',
+      },
+      blue: {
+        bright: stage === 10 ? '#5ce1ff' : stage === 3 ? '#4dc4ff' : '#38a8ff',
+        core: stage === 10 ? '#2498ff' : stage === 3 ? '#1e7eff' : '#1668e6',
+        shadow: stage === 3 || stage === 10 ? '#0b3e96' : '#0a2f7a',
+        glowA: stage === 10 ? '#24b4ff' : '#2e8bff',
+        glowB: stage === 10 ? '#e0faff' : '#7ad7ff',
+      },
+      cyan: {
+        bright: '#72f7ff',
+        core: '#1fd6f2',
+        shadow: '#0c6882',
+        glowA: '#2eeeff',
+        glowB: '#dffeff',
+      },
+      violet: {
+        bright: '#cc7aff',
+        core: '#9338ff',
+        shadow: '#4a128f',
+        glowA: '#a84dff',
+        glowB: '#f0d6ff',
+      },
+      gold: {
+        bright: '#ffe066',
+        core: '#f2a922',
+        shadow: '#8f550a',
+        glowA: '#ffbe2e',
+        glowB: '#fff6d1',
+      },
+      emerald: {
+        bright: '#66ff9e',
+        core: '#22cf6b',
+        shadow: '#0c6632',
+        glowA: '#35e67a',
+        glowB: '#d9ffe8',
+      },
+      silver: {
+        bright: '#ffffff',
+        core: '#c2d8f0',
+        shadow: '#5d728a',
+        glowA: '#dcecff',
+        glowB: '#ffffff',
+      },
+    };
+    const pal = palettes[scarfColor] ?? palettes.red;
+    const brightEdge = pal.bright;
+    const coreCrimson = pal.core;
+    const shadowFold = pal.shadow;
     const stageRim = stage > 0 ? stageMeta.secondaryColor : null;
 
     // Stage 3 & Stage 10: incandescent scarf outer glow
@@ -1682,24 +1731,8 @@ export class OverlayRenderer {
       for (let i = 0; i < n - 1; i++) {
         const a = nodes[i];
         const b = nodes[i + 1];
-        drawPixelLine(
-          ctx,
-          a.x,
-          a.y - 1,
-          b.x,
-          b.y - 1,
-          2,
-          isBlue ? (stage === 10 ? '#24b4ff' : '#2e8bff') : stage === 10 ? '#ff1439' : '#ff2436'
-        );
-        drawPixelLine(
-          ctx,
-          a.x,
-          a.y + 1,
-          b.x,
-          b.y + 1,
-          1,
-          isBlue ? (stage === 10 ? '#e0faff' : '#7ad7ff') : stage === 10 ? '#fff5d6' : '#ff5c6a'
-        );
+        drawPixelLine(ctx, a.x, a.y - 1, b.x, b.y - 1, 2, pal.glowA);
+        drawPixelLine(ctx, a.x, a.y + 1, b.x, b.y + 1, 1, pal.glowB);
       }
       ctx.restore();
     }
