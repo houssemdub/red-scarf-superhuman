@@ -276,6 +276,32 @@ export interface OverlaySandboxPreview {
   color?: string;
 }
 
+export interface OverlayActorView {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  speed: number;
+  facing: number;
+  flying: boolean;
+  meditating?: boolean;
+  stage: EvolutionStage;
+  powerOutput: number;
+  transformCharge?: number;
+  transformBurstTimer?: number;
+  rig: OverlayRigView;
+  scarf: OverlayScarfView;
+  scarfColor?: 'red' | 'blue';
+  afterimages?: readonly OverlayAfterimage[];
+  showAfterimages?: boolean;
+}
+
+export interface OverlayCloneState {
+  actor: OverlayActorView;
+  vfx?: OverlayVFX;
+  stance: 'friend' | 'enemy';
+}
+
 export interface OverlayRenderState {
   cameraX: number;
   cameraY: number;
@@ -283,24 +309,8 @@ export interface OverlayRenderState {
   timeSec: number;
   timeOfDay: number;
   weather?: WeatherType;
-  player: {
-    x: number;
-    y: number;
-    vx: number;
-    vy: number;
-    speed: number;
-    facing: number;
-    flying: boolean;
-    meditating?: boolean;
-    stage: EvolutionStage;
-    powerOutput: number;
-    transformCharge?: number;
-    transformBurstTimer?: number;
-    rig: OverlayRigView;
-    scarf: OverlayScarfView;
-    afterimages?: readonly OverlayAfterimage[];
-    showAfterimages?: boolean;
-  };
+  player: OverlayActorView;
+  clone?: OverlayCloneState | null;
   vfx?: OverlayVFX;
   wildlife?: readonly OverlayWildlife[];
   sandbox?: OverlaySandboxPreview | null;
@@ -379,71 +389,17 @@ export class OverlayRenderer {
     // 3. Pixel-art aerodynamic airflow streaks behind hero & scarf
     this.drawAerodynamicWake(ctx, state);
 
-    // 4. Pixel-rasterized afterimages (supersonic flight / Blink Dash)
-    if (state.player.showAfterimages !== false && state.player.afterimages && state.player.afterimages.length > 0) {
-      this.drawAfterimages(ctx, state.player.afterimages, state.player.stage);
+    // 4-8. Autonomous Blue-Scarf Clone (rendered behind hero if present)
+    if (state.clone) {
+      this.renderActorAndVFX(ctx, state.clone.actor, state.clone.vfx, state.timeSec);
+      // Subtle 1px stance indicator pip above clone head (cobalt for Friend, crimson for Enemy)
+      const ch = state.clone.actor.rig.head;
+      fillPixel(ctx, ch.x, ch.y - 6, state.clone.stance === 'enemy' ? '#ff3844' : '#45b6ff');
     }
 
-    // 5. Transformation Auras & C-Charge DBZ Ki Pillar behind protagonist
-    if (state.player.stage > 0) {
-      this.drawTransformationAura(ctx, state.player, state.timeSec);
-    }
-    if ((state.player.transformCharge ?? 0) > 0.02 || (state.player.transformBurstTimer ?? 0) > 0.02) {
-      this.drawChargeAura(ctx, state.player, state.timeSec);
-    }
-
-    // 5b. Calm Meditation Pose breath halo & rising pixel motes
-    if (state.player.meditating) {
-      this.drawMeditationVisual(ctx, state.player, state.timeSec);
-    }
-
-    // 6. Protective Aura bubble & Portals (back layer)
-    if (state.vfx?.protectiveAura?.active) {
-      this.drawProtectiveAura(ctx, state.vfx.protectiveAura, state.player.stage, state.timeSec);
-    }
-    if (state.vfx?.portals) {
-      for (const portal of state.vfx.portals) {
-        this.drawPortalVFX(ctx, portal, state.timeSec);
-      }
-    }
-    if (state.vfx?.meteors) {
-      for (const meteor of state.vfx.meteors) {
-        this.drawMeteorVFX(ctx, meteor, state.timeSec);
-      }
-    }
-    if (state.vfx?.discs) {
-      for (const disc of state.vfx.discs) {
-        this.drawDiscVFX(ctx, disc, state.timeSec);
-      }
-    }
-    if (state.vfx?.kiBlasts) {
-      for (const kb of state.vfx.kiBlasts) {
-        this.drawKiBlastVFX(ctx, kb);
-      }
-    }
-    if (state.vfx?.friezaOrbs) {
-      for (const orb of state.vfx.friezaOrbs) {
-        this.drawFriezaSupernovaVFX(ctx, orb, state.timeSec);
-      }
-    }
-
-    // 7. True Pixel-Art 16-node Crimson Red Scarf
-    this.drawRedScarf(ctx, state.player.scarf, state.player.stage, state.player.speed, state.timeSec);
-
-    // 8. True Pixel-Art Stickman Hero
-    this.drawStickmanRig(
-      ctx,
-      state.player.rig,
-      state.player.stage,
-      Boolean(state.vfx?.heatVisionActive),
-      state.vfx?.heatVisionTarget ?? null,
-      state.timeSec
-    );
-
-    // 9. Mach Cone & Head/Shoulder Pixel Air-Vortex Streaks
+    // 4-8. Hero (afterimages, auras, 16-node pixel red scarf, stickman rig) + Mach cone + Active Power VFX
+    this.renderActorBackLayers(ctx, state.player, state.vfx, state.timeSec);
     this.drawHeroAirVortexAndMachCone(ctx, state);
-
-    // 10. Active Power VFX (beams, charge sphere, cones, shockwave rings, blink flash, particles)
     if (state.vfx) {
       this.drawPowerVFX(ctx, state.vfx, state.player, state.timeSec);
     }
@@ -459,6 +415,66 @@ export class OverlayRenderer {
     if (state.player.speed > 260) {
       this.drawScreenSpeedLines(ctx, state.player, state.timeSec);
     }
+  }
+
+  private renderActorAndVFX(
+    ctx: CanvasRenderingContext2D,
+    actor: OverlayActorView,
+    vfx: OverlayVFX | undefined,
+    timeSec: number
+  ): void {
+    this.renderActorBackLayers(ctx, actor, vfx, timeSec);
+    if (vfx) {
+      this.drawPowerVFX(ctx, vfx, actor, timeSec);
+    }
+  }
+
+  private renderActorBackLayers(
+    ctx: CanvasRenderingContext2D,
+    actor: OverlayActorView,
+    vfx: OverlayVFX | undefined,
+    timeSec: number
+  ): void {
+    if (actor.showAfterimages !== false && actor.afterimages && actor.afterimages.length > 0) {
+      this.drawAfterimages(ctx, actor.afterimages, actor.stage);
+    }
+    if (actor.stage > 0) {
+      this.drawTransformationAura(ctx, actor, timeSec);
+    }
+    if ((actor.transformCharge ?? 0) > 0.02 || (actor.transformBurstTimer ?? 0) > 0.02) {
+      this.drawChargeAura(ctx, actor, timeSec);
+    }
+    if (actor.meditating) {
+      this.drawMeditationVisual(ctx, actor, timeSec);
+    }
+    if (vfx?.protectiveAura?.active) {
+      this.drawProtectiveAura(ctx, vfx.protectiveAura, actor.stage, timeSec);
+    }
+    if (vfx?.portals) {
+      for (const portal of vfx.portals) this.drawPortalVFX(ctx, portal, timeSec);
+    }
+    if (vfx?.meteors) {
+      for (const meteor of vfx.meteors) this.drawMeteorVFX(ctx, meteor, timeSec);
+    }
+    if (vfx?.discs) {
+      for (const disc of vfx.discs) this.drawDiscVFX(ctx, disc, timeSec);
+    }
+    if (vfx?.kiBlasts) {
+      for (const kb of vfx.kiBlasts) this.drawKiBlastVFX(ctx, kb);
+    }
+    if (vfx?.friezaOrbs) {
+      for (const orb of vfx.friezaOrbs) this.drawFriezaSupernovaVFX(ctx, orb, timeSec);
+    }
+
+    this.drawRedScarf(ctx, actor.scarf, actor.stage, actor.speed, timeSec, actor.scarfColor ?? 'red');
+    this.drawStickmanRig(
+      ctx,
+      actor.rig,
+      actor.stage,
+      Boolean(vfx?.heatVisionActive),
+      vfx?.heatVisionTarget ?? null,
+      timeSec
+    );
   }
 
   private updateFlightTrail(state: OverlayRenderState): void {
@@ -1638,19 +1654,27 @@ export class OverlayRenderer {
     scarf: OverlayScarfView,
     stage: EvolutionStage,
     speed: number,
-    timeSec: number
+    timeSec: number,
+    scarfColor: 'red' | 'blue' = 'red'
   ): void {
     const nodes = scarf.nodes;
     const n = nodes ? nodes.length : 0;
     if (n < 2) return;
 
     const stageMeta = EVOLUTION_STAGES[stage];
-    const brightEdge = stage === 10 ? '#ff3352' : stage === 3 ? '#ff4250' : '#e31c25';
-    const coreCrimson = stage === 10 ? '#ff1439' : stage === 3 ? '#e61c2b' : '#ba121b';
-    const shadowFold = stage === 3 || stage === 10 ? '#8f0a16' : '#780910';
+    const isBlue = scarfColor === 'blue';
+    const brightEdge = isBlue
+      ? stage === 10 ? '#5ce1ff' : stage === 3 ? '#4dc4ff' : '#38a8ff'
+      : stage === 10 ? '#ff3352' : stage === 3 ? '#ff4250' : '#e31c25';
+    const coreCrimson = isBlue
+      ? stage === 10 ? '#2498ff' : stage === 3 ? '#1e7eff' : '#1668e6'
+      : stage === 10 ? '#ff1439' : stage === 3 ? '#e61c2b' : '#ba121b';
+    const shadowFold = isBlue
+      ? stage === 3 || stage === 10 ? '#0b3e96' : '#0a2f7a'
+      : stage === 3 || stage === 10 ? '#8f0a16' : '#780910';
     const stageRim = stage > 0 ? stageMeta.secondaryColor : null;
 
-    // Stage 3 & Stage 10: incandescent scarf outer glow (gold-trimmed at Scarlet Zenith)
+    // Stage 3 & Stage 10: incandescent scarf outer glow
     if (stage === 3 || stage === 10) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -1658,8 +1682,24 @@ export class OverlayRenderer {
       for (let i = 0; i < n - 1; i++) {
         const a = nodes[i];
         const b = nodes[i + 1];
-        drawPixelLine(ctx, a.x, a.y - 1, b.x, b.y - 1, 2, stage === 10 ? '#ff1439' : '#ff2436');
-        drawPixelLine(ctx, a.x, a.y + 1, b.x, b.y + 1, 1, stage === 10 ? '#fff5d6' : '#ff5c6a');
+        drawPixelLine(
+          ctx,
+          a.x,
+          a.y - 1,
+          b.x,
+          b.y - 1,
+          2,
+          isBlue ? (stage === 10 ? '#24b4ff' : '#2e8bff') : stage === 10 ? '#ff1439' : '#ff2436'
+        );
+        drawPixelLine(
+          ctx,
+          a.x,
+          a.y + 1,
+          b.x,
+          b.y + 1,
+          1,
+          isBlue ? (stage === 10 ? '#e0faff' : '#7ad7ff') : stage === 10 ? '#fff5d6' : '#ff5c6a'
+        );
       }
       ctx.restore();
     }

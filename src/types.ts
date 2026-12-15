@@ -433,6 +433,26 @@ export const Y_SEA_LEVEL = 40;
 export const Y_CAVES_START = 280;
 export const Y_DEEP_CORE = 1600;
 
+export type CloneStance = 'friend' | 'enemy';
+
+export type CloneBehaviorState =
+  | 'idle'
+  | 'following'
+  | 'assisting'
+  | 'meditating'
+  | 'hunting'
+  | 'attacking'
+  | 'recovering';
+
+export interface CloneControlSnapshot {
+  spawned: boolean;
+  stance: CloneStance;
+  syncStage: boolean;
+  behavior: CloneBehaviorState;
+  stage: EvolutionStage;
+  power: PowerId;
+}
+
 export function getGravityAtY(wy: number): number {
   if (wy >= Y_EXOSPHERE) return 1.0;
   if (wy <= Y_SPACE) return 0.0;

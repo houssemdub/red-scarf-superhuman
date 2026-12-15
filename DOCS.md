@@ -22,7 +22,8 @@ Red-Scarf/
 │   ├── input/inputManager.ts   # ZQSD/WASD/Arrows + custom keybinds + mouse/wheel
 │   ├── player/
 │   │   ├── ikRig.ts            # Clamped 2-bone IK + 13-14px pixel-hero pose blender
-│   │   ├── scarf.ts            # 16-node Verlet crimson scarf + Mach ribbons
+│   │   ├── scarf.ts            # 16-node Verlet crimson/blue scarf + Mach ribbons
+│   │   ├── cloneAgent.ts       # Smart autonomous Blue-Scarf Clone AI (Friend / Enemy)
 │   │   └── playerController.ts # Movement, flight, meditation, anti-stuck, 11 stages
 │   ├── powers/powerSystem.ts   # 29 powers + dual-mode Tap/Hold Radial Wheel
 │   ├── render/
@@ -38,6 +39,7 @@ Red-Scarf/
 │   │   ├── worker.ts           # Dedicated physics Web Worker
 │   │   └── workerBridge.ts     # Transferable ping-pong bridge & WorldGridView
 │   ├── ui/
+│   │   ├── cloneMenu.ts        # Clone Control Menu (Spawn, Friend/Enemy stance, Recall)
 │   │   ├── hud.ts              # Minimalist telemetry, power bar, Radial Wheel
 │   │   ├── loadingScreen.ts    # Minecraft-style spiral chunk grid loader
 │   │   ├── sandboxDrawer.ts    # Material brushes, geometry tools, weather/time/teleports

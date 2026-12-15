@@ -2,6 +2,7 @@ import './styles.css';
 import { AudioFrameInput, SoundEngine } from './audio/soundEngine.ts';
 import { EcosystemManager, type ShockwaveSource, type WildlifeEntity } from './ecosystem/ecosystem.ts';
 import { InputManager } from './input/inputManager.ts';
+import { CloneAgent } from './player/cloneAgent.ts';
 import type { PoseSnapshot } from './player/ikRig.ts';
 import { PlayerController, type PlayerAudioCue } from './player/playerController.ts';
 import { PowerSystem, type ActiveVFX, type PowerAudioCue } from './powers/powerSystem.ts';
@@ -9,6 +10,7 @@ import {
   OverlayRenderer,
   type OverlayAfterimage,
   type OverlayBeamVFX,
+  type OverlayCloneState,
   type OverlayConeVFX,
   type OverlayParticleVFX,
   type OverlayRigView,
@@ -31,6 +33,7 @@ import {
   type PowerId,
   type WorkerCommand,
 } from './types.ts';
+import { CloneMenu } from './ui/cloneMenu.ts';
 import { HUD } from './ui/hud.ts';
 import { LoadingScreen } from './ui/loadingScreen.ts';
 import { SandboxDrawer, type SandboxState, type TeleportDestination } from './ui/sandboxDrawer.ts';
@@ -106,6 +109,280 @@ function poseToOverlayRig(p: PoseSnapshot, eyeDir?: { x: number; y: number }): O
   };
 }
 
+function buildAfterimages(
+  rigAfterimages: PlayerController['rig']['afterimages'],
+  stage: PlayerController['state']['evolutionStage'],
+  enabled: boolean
+): OverlayAfterimage[] {
+  if (!enabled) return [];
+  const out: OverlayAfterimage[] = [];
+  for (const a of rigAfterimages) {
+    if (a.alpha > 0.03) {
+      out.push({
+        x: a.pelvis.x,
+        y: a.pelvis.y,
+        alpha: a.alpha,
+        rig: poseToOverlayRig(a),
+        stage,
+      });
+    }
+  }
+  return out;
+}
+
+function convertActiveVfxToOverlay(
+  vfxList: readonly ActiveVFX[],
+  sim: SimWorkerBridge,
+  extraRings: OverlayRingVFX[],
+  extraParticles: OverlayParticleVFX[]
+): { overlayVfx: OverlayVFX; eyeDir?: { x: number; y: number } } {
+  const beams: OverlayBeamVFX[] = [];
+  const cones: OverlayConeVFX[] = [];
+  const rings: OverlayRingVFX[] = [...extraRings];
+  const portals: Array<{ x: number; y: number; radius: number; color: string; coreColor: string }> = [];
+  const meteors: Array<{ x: number; y: number; vx: number; vy: number; radius: number; age: number }> = [];
+  const discs: Array<{ x: number; y: number; radius: number; age: number }> = [];
+  const kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; color: string }> = [];
+  const friezaOrbs: Array<{ x: number; y: number; radius: number; charge: number }> = [];
+  const lightningBolts: Array<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    alpha: number;
+    color: string;
+  }> = [];
+  const overlayVfx: OverlayVFX = {
+    beams,
+    cones,
+    rings,
+    particles: extraParticles,
+    lightningBolts,
+    portals,
+    meteors,
+    discs,
+    kiBlasts,
+    friezaOrbs,
+  };
+  let eyeDir: { x: number; y: number } | undefined;
+
+  for (const v of vfxList) {
+    switch (v.kind) {
+      case 'heat_vision': {
+        beams.push({
+          x0: v.x0,
+          y0: v.y0,
+          x1: v.x1,
+          y1: v.y1,
+          width: 1.4 + (v.power / 100) * 2.0,
+          color: '#ff2b2b',
+          coreColor: '#fff6cc',
+          alpha: v.intensity,
+          kind: 'heat_vision',
+        });
+        beams.push({
+          x0: v.eye2X,
+          y0: v.eye2Y,
+          x1: v.x1,
+          y1: v.y1,
+          width: 1.2 + (v.power / 100) * 1.8,
+          color: '#ff4229',
+          coreColor: '#ffffff',
+          alpha: v.intensity,
+          kind: 'heat_vision',
+        });
+        overlayVfx.heatVisionActive = true;
+        overlayVfx.heatVisionTarget = { x: v.x1, y: v.y1 };
+        const edx = v.x1 - v.x0;
+        const edy = v.y1 - v.y0;
+        const elen = Math.hypot(edx, edy) || 1;
+        eyeDir = { x: edx / elen, y: edy / elen };
+        break;
+      }
+      case 'energy_charge':
+        overlayVfx.chargeSphere = {
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          charge: v.charge,
+          color: v.color,
+        };
+        break;
+      case 'energy_beam':
+        beams.push({
+          x0: v.x0,
+          y0: v.y0,
+          x1: v.x1,
+          y1: v.y1,
+          width: v.width,
+          color: v.color,
+          coreColor: '#ffffff',
+          alpha: v.alpha,
+          kind: 'energy_beam',
+        });
+        break;
+      case 'cryo_cone':
+        cones.push({
+          x: v.x,
+          y: v.y,
+          dirX: v.dirX,
+          dirY: v.dirY,
+          range: v.range,
+          spread: v.spread,
+          alpha: 0.78,
+          kind: 'cryo',
+        });
+        break;
+      case 'wind_cone':
+        cones.push({
+          x: v.x,
+          y: v.y,
+          dirX: v.dirX,
+          dirY: v.dirY,
+          range: v.range,
+          spread: v.spread,
+          alpha: 0.65,
+          kind: 'wind',
+        });
+        break;
+      case 'telekinesis':
+        overlayVfx.telekinesis = {
+          active: v.active,
+          x: sim.tkCount > 0 ? sim.tkX : v.targetX,
+          y: sim.tkCount > 0 ? sim.tkY : v.targetY,
+          radius: v.radius,
+          count: sim.tkCount,
+          compressed: Math.max(v.compressed, sim.tkCompressed),
+        };
+        break;
+      case 'gravity_well':
+        overlayVfx.gravityWell = {
+          active: true,
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          strength: v.strength,
+        };
+        break;
+      case 'aura_bubble':
+        overlayVfx.protectiveAura = {
+          active: true,
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          intensity: 0.65 + (v.power / 100) * 0.35,
+        };
+        break;
+      case 'portal':
+        portals.push({
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          color: v.color,
+          coreColor: v.coreColor,
+        });
+        break;
+      case 'meteor':
+        meteors.push({
+          x: v.x,
+          y: v.y,
+          vx: v.vx,
+          vy: v.vy,
+          radius: v.radius,
+          age: v.age,
+        });
+        break;
+      case 'disc':
+        discs.push({
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          age: v.age,
+        });
+        break;
+      case 'ki_blast':
+        kiBlasts.push({
+          x: v.x,
+          y: v.y,
+          vx: v.vx,
+          vy: v.vy,
+          radius: v.radius,
+          color: v.color,
+        });
+        break;
+      case 'frieza_orb':
+        friezaOrbs.push({
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          charge: v.charge,
+        });
+        break;
+      case 'blink_flash':
+        overlayVfx.blinkFlash = {
+          x0: v.x0,
+          y0: v.y0,
+          x1: v.x1,
+          y1: v.y1,
+          alpha: v.alpha,
+        };
+        break;
+      case 'shockwave_ring':
+        extraRings.push({
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          maxRadius: v.maxRadius,
+          alpha: v.alpha,
+          color: v.color,
+          lineWidth: v.heat ? 3 : 2,
+        });
+        break;
+      case 'mach_cone': {
+        const spd = Math.hypot(v.vx, v.vy) || 1;
+        overlayVfx.machCone = {
+          active: true,
+          x: v.x,
+          y: v.y,
+          dirX: v.vx / spd,
+          dirY: v.vy / spd,
+          intensity: v.intensity,
+        };
+        break;
+      }
+      case 'lightning_bolt':
+        lightningBolts.push({
+          x0: v.x0,
+          y0: v.y0,
+          x1: v.x1,
+          y1: v.y1,
+          alpha: v.alpha,
+          color: v.color,
+        });
+        break;
+      case 'solar_charge':
+        overlayVfx.solarCharge = {
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          charge: v.charge,
+        };
+        break;
+      case 'void_rift':
+        overlayVfx.voidRift = {
+          active: true,
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          age: v.age,
+        };
+        break;
+    }
+  }
+
+  return { overlayVfx, eyeDir };
+}
+
 function wildlifeToOverlay(list: readonly WildlifeEntity[]): OverlayWildlife[] {
   const out: OverlayWildlife[] = new Array(list.length);
   for (let i = 0; i < list.length; i++) {
@@ -165,6 +442,7 @@ function bootstrap(): void {
 
   const player = new PlayerController(spawnX, spawnY);
   const powers = new PowerSystem();
+  const cloneAgent = new CloneAgent();
   const ecosystem = new EcosystemManager();
 
   // Minecraft-style 7x7 chunk loading overlay (blocks physics until initial chunks are preloaded!)
@@ -218,6 +496,10 @@ function bootstrap(): void {
     }
     camX = player.state.x;
     camY = player.state.y - 4;
+
+    if (cloneAgent.isSpawned()) {
+      cloneAgent.recallNear(player.state.x, player.state.y, player.state.facing, sim);
+    }
 
     // Immediately populate initial sparse wildlife around the loaded world
     ecosystem.syncActiveChunks(
@@ -287,6 +569,34 @@ function bootstrap(): void {
     onZoomChange: (zoom: number) => {
       settings.graphics.zoom = Math.max(1, Math.min(8, zoom));
     },
+    onToggleCloneMenu: () => {
+      cloneMenu.toggle();
+    },
+  });
+
+  const cloneMenu = new CloneMenu(uiRoot, cloneAgent.getSnapshot(), {
+    onSpawnToggle: () => {
+      if (cloneAgent.isSpawned()) {
+        cloneAgent.despawn();
+      } else {
+        cloneAgent.spawnNear(player.state.x, player.state.y, player.state.facing, sim);
+        sound.playBlink();
+      }
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onRecall: () => {
+      cloneAgent.recallNear(player.state.x, player.state.y, player.state.facing, sim);
+      sound.playBlink();
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onChangeStance: (stance) => {
+      cloneAgent.setStance(stance);
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
+    onToggleSyncStage: (sync) => {
+      cloneAgent.setSyncStage(sync);
+      cloneMenu.update(cloneAgent.getSnapshot());
+    },
   });
 
   const teleportPlayer = (dest: TeleportDestination): void => {
@@ -339,6 +649,10 @@ function bootstrap(): void {
     pendingFlyOnReady = false;
     ecosystem.clear();
     loadingScreen.show('PRELOADING NEW WORLD');
+    if (cloneAgent.isSpawned()) {
+      cloneAgent.despawn();
+      cloneMenu.update(cloneAgent.getSnapshot());
+    }
     sim.resetWorld(worldSeed, 0, campY);
   };
 
@@ -660,6 +974,8 @@ function bootstrap(): void {
       castingDualHand: false,
     };
 
+    let cloneVfxList: ActiveVFX[] = [];
+
     if (!uiPaused) {
       const sandboxToolActive = sandboxDrawer.isOpen();
 
@@ -710,6 +1026,55 @@ function bootstrap(): void {
           player.state.x = -lim;
           if (player.state.vx < 0) player.state.vx = 0;
         }
+      }
+
+      // Update autonomous Blue-Scarf Clone if spawned
+      if (cloneAgent.isSpawned()) {
+        const cloneOut = cloneAgent.update(
+          {
+            x: player.state.x,
+            y: player.state.y,
+            vx: player.state.vx,
+            vy: player.state.vy,
+            facing: player.state.facing,
+            flying: player.state.flying,
+            meditating: player.state.meditating,
+            stage: player.state.evolutionStage,
+            aimX: input.mouseWorldX,
+            aimY: input.mouseWorldY,
+            attacking: !sandboxToolActive && !powers.wheel.open && input.mouseLeft,
+          },
+          sim,
+          simDt
+        );
+        if (settings.simulation.worldBorder > 0) {
+          const lim = Math.max(1, Math.round(settings.simulation.worldBorder / 128)) * 128 - 4;
+          if (cloneAgent.controller.state.x > lim) {
+            cloneAgent.controller.state.x = lim;
+            if (cloneAgent.controller.state.vx > 0) cloneAgent.controller.state.vx = 0;
+          } else if (cloneAgent.controller.state.x < -lim) {
+            cloneAgent.controller.state.x = -lim;
+            if (cloneAgent.controller.state.vx < 0) cloneAgent.controller.state.vx = 0;
+          }
+        }
+        if (cloneOut.heroImpulseVx !== 0 || cloneOut.heroImpulseVy !== 0) {
+          player.state.vx += cloneOut.heroImpulseVx;
+          player.state.vy += cloneOut.heroImpulseVy;
+          shakeTrauma = Math.min(1, shakeTrauma + cloneOut.shake);
+          extraRings.push({
+            x: player.state.x,
+            y: player.state.y - 4,
+            radius: 3,
+            maxRadius: 22,
+            alpha: 0.9,
+            color: '#ff4252',
+            lineWidth: 2,
+          });
+        }
+        for (const c of cloneOut.commands) frameCommands.push(c);
+        for (const cue of cloneOut.playerAudio) playPlayerCue(cue);
+        for (const cue of cloneOut.powerAudio) playPowerCue(cue);
+        cloneVfxList = cloneOut.vfx;
       }
 
       for (const c of playerOut.commands) frameCommands.push(c);
@@ -887,265 +1252,48 @@ function bootstrap(): void {
       weather: sandboxState.weather,
     });
 
-    // Convert ActiveVFX[] -> OverlayVFX
-    const beams: OverlayBeamVFX[] = [];
-    const cones: OverlayConeVFX[] = [];
-    const rings: OverlayRingVFX[] = [...extraRings];
-    const portals: Array<{ x: number; y: number; radius: number; color: string; coreColor: string }> = [];
-    const meteors: Array<{ x: number; y: number; vx: number; vy: number; radius: number; age: number }> = [];
-    const discs: Array<{ x: number; y: number; radius: number; age: number }> = [];
-    const kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; color: string }> = [];
-    const friezaOrbs: Array<{ x: number; y: number; radius: number; charge: number }> = [];
-    const lightningBolts: Array<{
-      x0: number;
-      y0: number;
-      x1: number;
-      y1: number;
-      alpha: number;
-      color: string;
-    }> = [];
-    const overlayVfx: OverlayVFX = {
-      beams,
-      cones,
-      rings,
-      particles: extraParticles,
-      lightningBolts,
-      portals,
-      meteors,
-      discs,
-      kiBlasts,
-      friezaOrbs,
-    };
-    let eyeDir: { x: number; y: number } | undefined;
+    // Convert ActiveVFX[] -> OverlayVFX for Hero and (if spawned) Blue-Scarf Clone
+    const { overlayVfx, eyeDir } = convertActiveVfxToOverlay(powerOut.vfx, sim, extraRings, extraParticles);
+    const afterimages = buildAfterimages(
+      player.rig.afterimages,
+      player.state.evolutionStage,
+      settings.graphics.afterimages
+    );
 
-    for (const v of powerOut.vfx) {
-      switch (v.kind) {
-        case 'heat_vision': {
-          beams.push({
-            x0: v.x0,
-            y0: v.y0,
-            x1: v.x1,
-            y1: v.y1,
-            width: 1.4 + (v.power / 100) * 2.0,
-            color: '#ff2b2b',
-            coreColor: '#fff6cc',
-            alpha: v.intensity,
-            kind: 'heat_vision',
-          });
-          beams.push({
-            x0: v.eye2X,
-            y0: v.eye2Y,
-            x1: v.x1,
-            y1: v.y1,
-            width: 1.2 + (v.power / 100) * 1.8,
-            color: '#ff4229',
-            coreColor: '#ffffff',
-            alpha: v.intensity,
-            kind: 'heat_vision',
-          });
-          overlayVfx.heatVisionActive = true;
-          overlayVfx.heatVisionTarget = { x: v.x1, y: v.y1 };
-          const edx = v.x1 - v.x0;
-          const edy = v.y1 - v.y0;
-          const elen = Math.hypot(edx, edy) || 1;
-          eyeDir = { x: edx / elen, y: edy / elen };
-          break;
-        }
-        case 'energy_charge':
-          overlayVfx.chargeSphere = {
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            charge: v.charge,
-            color: v.color,
-          };
-          break;
-        case 'energy_beam':
-          beams.push({
-            x0: v.x0,
-            y0: v.y0,
-            x1: v.x1,
-            y1: v.y1,
-            width: v.width,
-            color: v.color,
-            coreColor: '#ffffff',
-            alpha: v.alpha,
-            kind: 'energy_beam',
-          });
-          break;
-        case 'cryo_cone':
-          cones.push({
-            x: v.x,
-            y: v.y,
-            dirX: v.dirX,
-            dirY: v.dirY,
-            range: v.range,
-            spread: v.spread,
-            alpha: 0.78,
-            kind: 'cryo',
-          });
-          break;
-        case 'wind_cone':
-          cones.push({
-            x: v.x,
-            y: v.y,
-            dirX: v.dirX,
-            dirY: v.dirY,
-            range: v.range,
-            spread: v.spread,
-            alpha: 0.65,
-            kind: 'wind',
-          });
-          break;
-        case 'telekinesis':
-          overlayVfx.telekinesis = {
-            active: v.active,
-            x: sim.tkCount > 0 ? sim.tkX : v.targetX,
-            y: sim.tkCount > 0 ? sim.tkY : v.targetY,
-            radius: v.radius,
-            count: sim.tkCount,
-            compressed: Math.max(v.compressed, sim.tkCompressed),
-          };
-          break;
-        case 'gravity_well':
-          overlayVfx.gravityWell = {
-            active: true,
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            strength: v.strength,
-          };
-          break;
-        case 'aura_bubble':
-          overlayVfx.protectiveAura = {
-            active: true,
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            intensity: 0.65 + (v.power / 100) * 0.35,
-          };
-          break;
-        case 'portal':
-          portals.push({
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            color: v.color,
-            coreColor: v.coreColor,
-          });
-          break;
-        case 'meteor':
-          meteors.push({
-            x: v.x,
-            y: v.y,
-            vx: v.vx,
-            vy: v.vy,
-            radius: v.radius,
-            age: v.age,
-          });
-          break;
-        case 'disc':
-          discs.push({
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            age: v.age,
-          });
-          break;
-        case 'ki_blast':
-          kiBlasts.push({
-            x: v.x,
-            y: v.y,
-            vx: v.vx,
-            vy: v.vy,
-            radius: v.radius,
-            color: v.color,
-          });
-          break;
-        case 'frieza_orb':
-          friezaOrbs.push({
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            charge: v.charge,
-          });
-          break;
-        case 'blink_flash':
-          overlayVfx.blinkFlash = {
-            x0: v.x0,
-            y0: v.y0,
-            x1: v.x1,
-            y1: v.y1,
-            alpha: v.alpha,
-          };
-          break;
-        case 'shockwave_ring':
-          extraRings.push({
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            maxRadius: v.maxRadius,
-            alpha: v.alpha,
-            color: v.color,
-            lineWidth: v.heat ? 3 : 2,
-          });
-          break;
-        case 'mach_cone': {
-          const spd = Math.hypot(v.vx, v.vy) || 1;
-          overlayVfx.machCone = {
-            active: true,
-            x: v.x,
-            y: v.y,
-            dirX: v.vx / spd,
-            dirY: v.vy / spd,
-            intensity: v.intensity,
-          };
-          break;
-        }
-        case 'lightning_bolt':
-          lightningBolts.push({
-            x0: v.x0,
-            y0: v.y0,
-            x1: v.x1,
-            y1: v.y1,
-            alpha: v.alpha,
-            color: v.color,
-          });
-          break;
-        case 'solar_charge':
-          overlayVfx.solarCharge = {
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            charge: v.charge,
-          };
-          break;
-        case 'void_rift':
-          overlayVfx.voidRift = {
-            active: true,
-            x: v.x,
-            y: v.y,
-            radius: v.radius,
-            age: v.age,
-          };
-          break;
-      }
-    }
-
-    // Build pixel-art afterimages for overlay
-    const afterimages: OverlayAfterimage[] = [];
-    if (settings.graphics.afterimages) {
-      for (const a of player.rig.afterimages) {
-        if (a.alpha > 0.03) {
-          afterimages.push({
-            x: a.pelvis.x,
-            y: a.pelvis.y,
-            alpha: a.alpha,
-            rig: poseToOverlayRig(a),
-            stage: player.state.evolutionStage,
-          });
-        }
-      }
+    let cloneOverlay: OverlayCloneState | null = null;
+    if (cloneAgent.isSpawned()) {
+      const cs = cloneAgent.controller.state;
+      const cloneConverted = convertActiveVfxToOverlay(cloneVfxList, sim, [], []);
+      cloneOverlay = {
+        stance: cloneAgent.getStance(),
+        vfx: cloneConverted.overlayVfx,
+        actor: {
+          x: cs.x,
+          y: cs.y,
+          vx: cs.vx,
+          vy: cs.vy,
+          speed: cs.speed,
+          facing: cs.facing,
+          flying: cs.flying,
+          meditating: cs.meditating,
+          stage: cs.evolutionStage,
+          powerOutput: cs.powerOutput,
+          transformCharge: cs.transformCharge,
+          transformBurstTimer: cs.transformBurstTimer,
+          rig: poseToOverlayRig(cloneAgent.controller.rig.pose, cloneConverted.eyeDir),
+          scarf: {
+            nodes: cloneAgent.controller.scarf.nodes,
+            widthBase: 2.0,
+          },
+          scarfColor: 'blue',
+          afterimages: buildAfterimages(
+            cloneAgent.controller.rig.afterimages,
+            cs.evolutionStage,
+            settings.graphics.afterimages
+          ),
+          showAfterimages: settings.graphics.afterimages,
+        },
+      };
     }
 
     // Sandbox brush/inspector preview
@@ -1164,7 +1312,7 @@ function bootstrap(): void {
         }
       : null;
 
-    // Layer 2: Crisp pixel-art protagonist, 16-node pixel red scarf, meditation aura, VFX, pixel wildlife
+    // Layer 2: Crisp pixel-art protagonist, 16-node pixel red scarf, optional blue-scarf clone, VFX, pixel wildlife
     rendererOverlay.render({
       cameraX: renderCamX,
       cameraY: renderCamY,
@@ -1190,9 +1338,11 @@ function bootstrap(): void {
           nodes: player.scarf.nodes,
           widthBase: 2.0,
         },
+        scarfColor: 'red',
         afterimages,
         showAfterimages: settings.graphics.afterimages,
       },
+      clone: cloneOverlay,
       vfx: overlayVfx,
       wildlife: wildlifeToOverlay(ecosystem.getEntities()),
       sandbox: sandboxPreview,
@@ -1202,6 +1352,9 @@ function bootstrap(): void {
     const inspectActive = sandboxDrawer.isOpen() && sandboxState.tool === 'inspect';
     const hoverInfo = sim.inspect(Math.floor(input.mouseWorldX), Math.floor(input.mouseWorldY));
     const inspectInfo = inspectActive ? hoverInfo : null;
+
+    const cloneSnap = cloneAgent.getSnapshot();
+    cloneMenu.update(cloneSnap);
 
     // Update unslopped HUD
     const biome = getBiomeAt(worldSeed, Math.floor(player.state.x), Math.floor(player.state.y));
@@ -1224,6 +1377,9 @@ function bootstrap(): void {
       auraActive: player.state.auraActive,
       meditating: player.state.meditating,
       zoom: settings.graphics.zoom,
+      cloneMenuOpen: cloneMenu.isOpen(),
+      cloneSpawned: cloneSnap.spawned,
+      cloneStance: cloneSnap.stance,
     });
 
     input.endFrame();

@@ -7,6 +7,7 @@ import {
   Y_SPACE,
   type BiomeId,
   type CellInspectInfo,
+  type CloneStance,
   type EvolutionStage,
   type KeyBindings,
   type PowerId,
@@ -30,6 +31,9 @@ export interface HUDState {
   auraActive?: boolean;
   meditating?: boolean;
   zoom?: number;
+  cloneMenuOpen?: boolean;
+  cloneSpawned?: boolean;
+  cloneStance?: CloneStance;
   /** Non-null when the simulation worker failed or stalled; shown as a red warning. */
   warning?: string | null;
 }
@@ -38,6 +42,7 @@ export interface HUDCallbacks {
   onSelectPower: (power: PowerId) => void;
   onToggleWheel?: () => void;
   onZoomChange?: (zoom: number) => void;
+  onToggleCloneMenu?: () => void;
 }
 
 const STATE_KIND_LABEL: Record<number, string> = {
@@ -79,6 +84,7 @@ export class HUD {
   private readonly topRight: HTMLDivElement;
   private readonly zoomSlider: HTMLInputElement;
   private readonly zoomValEl: HTMLSpanElement;
+  private readonly cloneBtn: HTMLButtonElement;
   private readonly bottomLeft: HTMLDivElement;
   private readonly bottomRight: HTMLDivElement;
   private readonly hoverMatEl: HTMLDivElement;
@@ -195,7 +201,18 @@ export class HUD {
       this.callbacks.onZoomChange?.(z);
     });
 
-    this.topRight.append(zoomLabel, this.zoomSlider, this.zoomValEl, resetBtn);
+    this.cloneBtn = document.createElement('button');
+    this.cloneBtn.type = 'button';
+    this.cloneBtn.className = 'rs-clone-toggle-btn';
+    this.cloneBtn.textContent = 'CLONE';
+    this.cloneBtn.title = 'Open Blue-Scarf Clone Control Menu';
+    this.cloneBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    this.cloneBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onToggleCloneMenu?.();
+    });
+
+    this.topRight.append(zoomLabel, this.zoomSlider, this.zoomValEl, resetBtn, this.cloneBtn);
     this.hudLayer.appendChild(this.topRight);
 
     const teleMain = document.createElement('div');
@@ -520,6 +537,10 @@ export class HUD {
         this.zoomValEl.textContent = `${state.zoom.toFixed(1)}x`;
       }
     }
+
+    this.cloneBtn.classList.toggle('is-open', Boolean(state.cloneMenuOpen));
+    this.cloneBtn.classList.toggle('is-friend', Boolean(state.cloneSpawned && state.cloneStance !== 'enemy'));
+    this.cloneBtn.classList.toggle('is-enemy', Boolean(state.cloneSpawned && state.cloneStance === 'enemy'));
 
     // HUD opacity
     const op = Math.max(0.2, Math.min(1, state.hudOpacity));
