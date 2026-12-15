@@ -6,7 +6,7 @@
 [![Deploy Status](https://img.shields.io/github/actions/workflow/status/houssemdub/red-scarf-superhuman/deploy.yml?branch=main&style=for-the-badge&label=Deploy)](https://github.com/houssemdub/red-scarf-superhuman/actions)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](./tsconfig.json)
 [![WebGL2](https://img.shields.io/badge/WebGL2-60_FPS-990000?style=for-the-badge&logo=webgl&logoColor=white)](./src/render/webglRenderer.ts)
-[![Tests](https://img.shields.io/badge/Tests-55_Passing-366832?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/Tests-56_Passing-366832?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-1f2430?style=for-the-badge)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-b83218?style=for-the-badge)](./LICENSE)
 
@@ -25,14 +25,14 @@
 
 - **Zero Enemies:** Pure tactile exploration, elemental chain reactions, and self-mastery.
 - **Pixel-Art IK Hero & 16-Node Verlet Scarf:** World-grid-locked stickman silhouette, responsive locomotion, super-launches, 3-point landings, and **`M` Meditation Pose**.
-- **7 Evolution Stages & 14 Powers:** Transform (`T`/`G`/`Hold C`) from Base Form to Ascended Luminescence and wield all 14 abilities via the slow-motion **`Tab` Radial Wheel**.
+- **11 Evolution Stages & 49 Powers:** Transform (`T`/`G`/`Hold C`) from Base Form through X Scarlet Zenith and wield all 49 abilities via the slow-motion **`Tab` Radial Wheel**.
 - **Minecraft-Style Session Persistence:** `11×11` (121-chunk) spiral preloader + `9×9` loaded world window with directional prewarming, RLE in-session chunks (destroyed terrain never regenerates until tab close or `Reset World`), and configurable bedrock World Border.
 - **Snappy Falling-Sand Physics:** Gravity-accelerated falling powders & fluids, natural water equalization, thermal phase loops, electricity, and non-blocking clouds, smoke, snow, and dust.
 
 <div align="center">
   <img src="./assets/evolution-stages.png" alt="7 Evolution Stages" width="640" />
   <br />
-  <sub>Base Form · I Awakened Surge · II Voltaic Tempest · III Crimson Overdrive · IV Solar Corona · V Void Eclipse · VI Ascended Luminescence</sub>
+  <sub>Base Form · I Awakened Surge · II Voltaic Tempest · III Crimson Overdrive · IV Solar Corona · V Void Eclipse · VI Ascended Luminescence (plus VII–X in-game)</sub>
 </div>
 
 ---
@@ -45,10 +45,10 @@
 | Jump / Hover / Super-Launch | `Space` | Hold on ground to crouch-launch; tap mid-air to hover/fly |
 | Supersonic Boost | `Shift` | Mach cone & aerodynamic wake |
 | Meditation Pose | `M` | Lotus levitation, calms wildlife, passive Mastery |
-| 14-Power Radial Wheel | `Tab` / `Middle Click` | Tap to toggle OR hold & release |
+| 49-Power Radial Wheel | `Tab` / `Middle Click` | Tap to toggle OR hold & release |
 | Primary Power / Telekinesis | `Left Click` / `Right Click` | `Hold E` during Telekinesis to compress Meteor Core |
 | Sonic Shockwave / Protective Aura | `A` / `F` | Instant kinetic pulse / dry ocean & earth-boring bubble |
-| Transform Up / Down / Charge | `T` / `G` / `Hold C` | Cycle through all 7 Evolution Stages |
+| Transform Up / Down / Charge | `T` / `G` / `Hold C` | Cycle through all 11 Evolution Stages |
 | Power Output (`0–100`) | `Scroll` / `1`–`0` | Continuous precision throttling |
 | Sandbox Tools / Settings | `B` / `Esc` | Brushes, weather, time, teleports, World Border & Reset World |
 
@@ -59,14 +59,14 @@
 ```bash
 npm install
 npm run dev       # Local dev server (http://localhost:5173)
-npm test          # Run Vitest unit & physics suite (55 tests)
+npm test          # Run Vitest unit & physics suite (56 tests)
 npm run build     # Typecheck + production static bundle in ./dist
 npm run preview   # Preview ./dist locally
 ```
 
 ## Documentation
 
-- [DOCS.md](./DOCS.md) — Architecture overview, 7 stages, 14 powers, and gameplay guide
+- [DOCS.md](./DOCS.md) — Architecture overview, 11 stages, 49 powers, and gameplay guide
 - [SPECS.md](./SPECS.md) — 32-bit cell encoding, Web Worker protocol, WebGL2 & world strata specs
 - [REQUIREMENTS.md](./REQUIREMENTS.md) — Browser & development toolchain requirements
 - [AGENTS.md](./AGENTS.md) — Guidelines for AI coding agents and contributors

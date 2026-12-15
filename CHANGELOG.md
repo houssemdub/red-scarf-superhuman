@@ -2,6 +2,13 @@
 
 All notable changes to **Red Scarf: Superhuman** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Expanded Evolution Forms (`VII–X`):** Added Tempest Sovereign (`VII`), Chronos Fracture (`VIII`), Abyssal Nova (`IX`), and Scarlet Zenith (`X`) — bringing total stages to 11.
+- **Expanded Power Roster (`49` total powers):** Added new elemental, kinetic, spatial, and cosmic abilities with impact orbs and expanded HUD/radial wheel support.
+- **Worldgen & Cabin Spawn:** Expanded procedural world generation and added cabin spawn landmark.
+
 ## [1.0.0] - 2026-12-14
 
 ### Added

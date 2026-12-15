@@ -15,7 +15,7 @@ Red-Scarf/
 │   └── icons/                  # Transparent-BG pixel-art PWA icons
 ├── src/
 │   ├── main.ts                 # Game loop, DPR sync, camera, spawn & UI wiring
-│   ├── types.ts                # Shared enums, 7 Evolution Stages, 14 Powers, Worker protocol
+│   ├── types.ts                # Shared enums, 11 Evolution Stages, 49 Powers, Worker protocol
 │   ├── styles.css              # Zero-blur Ink, Bone & Crimson theme
 │   ├── audio/soundEngine.ts    # Procedural Web Audio synthesizer & bass limiter
 │   ├── ecosystem/ecosystem.ts  # Sparse peaceful wildlife with per-chunk caps
@@ -23,12 +23,12 @@ Red-Scarf/
 │   ├── player/
 │   │   ├── ikRig.ts            # Clamped 2-bone IK + 13-14px pixel-hero pose blender
 │   │   ├── scarf.ts            # 16-node Verlet crimson scarf + Mach ribbons
-│   │   └── playerController.ts # Movement, flight, meditation, anti-stuck, 7 stages
-│   ├── powers/powerSystem.ts   # 14 powers + dual-mode Tap/Hold Radial Wheel
+│   │   └── playerController.ts # Movement, flight, meditation, anti-stuck, 11 stages
+│   ├── powers/powerSystem.ts   # 49 powers + dual-mode Tap/Hold Radial Wheel
 │   ├── render/
 │   │   ├── pixelDraw.ts        # Integer world-grid Bresenham/pixel sprite rasterizer
 │   │   ├── webglRenderer.ts    # WebGL2 terrain/sky/starfield + separable Gaussian bloom
-│   │   └── overlayRenderer.ts  # Pixel-art hero, 16-node scarf, 7 auras, VFX, wildlife
+│   │   └── overlayRenderer.ts  # Pixel-art hero, 16-node scarf, 11 auras, VFX, wildlife
 │   ├── sim/
 │   │   ├── cell.ts             # 32-bit packed cell format
 │   │   ├── materials.ts        # 46 materials + WebGL2 LUT + Sandboxels reactions
@@ -38,7 +38,7 @@ Red-Scarf/
 │   │   ├── worker.ts           # Dedicated physics Web Worker
 │   │   └── workerBridge.ts     # Transferable ping-pong bridge & WorldGridView
 │   ├── ui/
-│   │   ├── hud.ts              # Minimalist telemetry, power bar, 14-slice Radial Wheel
+│   │   ├── hud.ts              # Minimalist telemetry, power bar, Radial Wheel
 │   │   ├── loadingScreen.ts    # Minecraft-style spiral chunk grid loader
 │   │   ├── sandboxDrawer.ts    # Material brushes, geometry tools, weather/time/teleports
 │   │   └── settingsModal.ts    # Controls, Graphics, Simulation (border/grid/reset), Audio
@@ -54,7 +54,7 @@ Red-Scarf/
 - Every new world preloads an `11×11` (121-chunk) area with a Minecraft-style spiral loader (`9×9` active loaded window, central `5×5` physics) and spawns the hero in **Meditation Pose** levitating calmly above a glowing stone-ringed campfire beside an A-frame tent.
 - Pressing `M` toggles cross-legged lotus meditation on the ground or in mid-air, gaining passive Mastery (`+1.5/s`) and calming nearby wildlife.
 
-### 7 Evolution Stages (`T` / `G` / `Hold C`)
+### 11 Evolution Stages (`T` / `G` / `Hold C`)
 | Stage | Name | Speed / Power | Signature Visual |
 | :--- | :--- | :--- | :--- |
 | `BASE` | Base Form | `1.0×` / `1.0×` | Pure black silhouette, crimson scarf |
@@ -64,8 +64,13 @@ Red-Scarf/
 | `IV` | Solar Corona | `4.2×` / `4.0×` | Molten gold-orange corona + ambient heat |
 | `V` | Void Eclipse | `5.2×` / `5.2×` | Obsidian singularity + violet lensing |
 | `VI` | Ascended Luminescence | `6.5×` / `6.8×` | Silver-white crystalline rings + zero recoil |
+| `VII` | Tempest Sovereign | `7.5×` / `8.5×` | Electric cyan-gold storm aura |
+| `VIII` | Chronos Fracture | `8.8×` / `10.6×` | Cobalt-mint temporal fracture rings |
+| `IX` | Abyssal Nova | `10.2×` / `13.0×` | Magenta-pink nova corona |
+| `X` | Scarlet Zenith | `12.2×` / `16.5×` | Radiant scarlet-gold zenith aura |
 
-### 14 Superhuman Powers (`Tab` or `Middle Click`)
+### 49 Superhuman Powers (`Tab` or `Middle Click`)
+Includes elemental, kinetic, spatial, tectonic, and cosmic abilities (plus 14 core signature powers below):
 1. **Heat Vision** (`HOLD LMB`) — Dual thermal beams that melt rock/sand into magma/glass.
 2. **Charged Beam Wave** (`HOLD & RELEASE LMB`) — Carves tunnels through terrain.
 3. **Telekinesis** (`HOLD LMB/RMB + E`) — Grip/hurl cells or compress into an exploding Meteor Core.
