@@ -4,6 +4,8 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 
 ## [Unreleased]
 
+- **Streamlined Power Roster (29 total):** Removed 17 powers (`ultra_instinct`, `time_stasis`, `thermal_inversion`, `final_flash`, `special_beam`, `black_kamehameha`, `galick_gun`, `dragon_fist`, `destructo_disc`, `seismic_slam`, `stardust_breaker`, `evil_containment`, `matter_transmute`, `acid_beam`, `nature_bloom`, `earth_pillar`, `sandstorm`) and always start with a random world seed.
+
 ### Fixed
 - **Variant/charge shading corrupted by fluid flow:** the fragment shader decoded the snapshot B channel as `variant = b & 3`, but the packer writes `variant` at bits 6-7. Flow value was shading materials and electrical charge was read from misaligned bits.
 - **Player tunneling at high speed:** collision substeps were capped at 20 with 2.2-cell steps, letting Stage X flight pass through 1-4 cell walls at 30 Hz and on frame spikes. Substeps are now capped at half a cell, with no step limit.

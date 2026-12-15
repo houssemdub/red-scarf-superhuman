@@ -130,15 +130,7 @@ export type ActiveVFX =
       alpha: number;
       color: string;
       stage: EvolutionStage;
-    }
-  | {
-      kind: 'earth_pillar';
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      alpha: number;
-    }
+    }
   | {
       kind: 'solar_charge';
       x: number;
@@ -215,8 +207,7 @@ export type PowerAudioCueKind =
   | 'blink_dash'
   | 'gravity_well'
   | 'aura_toggle'
-  | 'lightning_strike'
-  | 'earth_pillar'
+  | 'lightning_strike'
   | 'solar_charge'
   | 'solar_flare'
   | 'void_rift'
@@ -861,27 +852,14 @@ export class PowerSystem {
         }
 
         // 2. Charged Energy Beam Waves (Kamehameha / Final Flash / Galick Gun / Special Beam Cannon / Rosé)
-        case 'energy_beam':
-        case 'final_flash':
-        case 'galick_gun':
-        case 'special_beam':
-        case 'black_kamehameha': {
-          const beamCfg =
-            this.activePower === 'final_flash'
-              ? { color: '#ffd93b', rangeMult: 1.15, widthMult: 1.35, chargeRate: 0.8 }
-              : this.activePower === 'galick_gun'
-                ? { color: '#b84dff', rangeMult: 1.05, widthMult: 1.1, chargeRate: 0.9 }
-                : this.activePower === 'special_beam'
-                  ? { color: '#d4ff4d', rangeMult: 1.75, widthMult: 0.52, chargeRate: 0.75 }
-                  : this.activePower === 'black_kamehameha'
-                    ? { color: '#ff3b9a', rangeMult: 1.1, widthMult: 1.15, chargeRate: 0.85 }
-                    : { color: stage >= 2 ? stageMeta.auraColor : '#3bc8ff', rangeMult: 1.0, widthMult: 1.0, chargeRate: 0.85 };
+        case 'energy_beam': {
+          const beamCfg = { color: stage >= 2 ? stageMeta.auraColor : '#3bc8ff', rangeMult: 1.0, widthMult: 1.0, chargeRate: 0.85 };
 
           if (leftDown) {
             this.isChargingBeam = true;
             this.chargingBeamPower = this.activePower;
             aimingPower = true;
-            castingDualHand = this.activePower !== 'special_beam';
+            castingDualHand = true;
             this.beamCharge = clamp(this.beamCharge + safeDt * (beamCfg.chargeRate + stage * 0.18), 0, 1);
 
             const orbX = handX + dirX * (4 + this.beamCharge * 3.5);
@@ -1341,59 +1319,6 @@ export class PowerSystem {
         }
 
         // 12. Tectonic Pillar (CLICK / HOLD LMB raises stone monolith from ground)
-        case 'earth_pillar': {
-          if (leftDown) {
-            aimingPower = true;
-          }
-          if (leftPressed || (leftDown && this.earthPillarCooldown <= 0)) {
-            this.earthPillarCooldown = 0.36;
-            const targetX = input.mouseWorldX;
-            const targetY = input.mouseWorldY;
-            const stageNorm = stage / 6;
-            const width = Math.round(clamp(6 + powerNorm * 8 + stageNorm * 4, 6, 18));
-            const height = Math.round(clamp(18 + powerNorm * 32 + stageNorm * 18, 18, 68));
-
-            commands.push({
-              type: 'earth_pillar',
-              x: targetX,
-              y: targetY,
-              width,
-              height,
-              power: powerMult,
-              stage,
-            });
-
-            this.earthPillars.push({
-              x: targetX,
-              y: targetY,
-              width,
-              height,
-              age: 0,
-              maxAge: 0.42,
-            });
-
-            this.rings.push({
-              x: targetX,
-              y: targetY,
-              maxRadius: width * 1.9 + 10,
-              heat: false,
-              color: '#c48f56',
-              age: 0,
-              maxAge: 0.32,
-            });
-
-            audioCues.push({
-              kind: 'earth_pillar',
-              intensity: clamp(0.55 + powerNorm * 0.45, 0.45, 1.0),
-              x: targetX,
-              y: targetY,
-              stage,
-            });
-            shake = Math.max(shake, clamp(0.34 + powerNorm * 0.42, 0.3, 0.9));
-            player.addMastery(2.0 + powerNorm * 2.2);
-          }
-          break;
-        }
 
         // 13. Solar Supernova (HOLD & RELEASE LMB miniature sun projectile)
         case 'solar_flare': {
@@ -1575,60 +1500,10 @@ export class PowerSystem {
         }
 
         // 17. Nature Bloom
-        case 'nature_bloom': {
-          if (leftDown) {
-            aimingPower = true;
-            const r = Math.round(6 + powerNorm * 7);
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY + 3, radius: r, mat: Mat.GRASS, shape: 'circle', density: 0.3 });
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: r, mat: Mat.SEED, shape: 'circle', density: 0.28 });
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY - 1, radius: Math.max(2, r - 2), mat: Mat.WILDFLOWER, shape: 'circle', density: 0.35 });
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY - 4, radius: Math.max(2, r - 3), mat: Mat.VINE, shape: 'circle', density: 0.22 });
-            vfx.push({ kind: 'aura_bubble', x: input.mouseWorldX, y: input.mouseWorldY, radius: r + 3, power: 0.7, stage, color: '#4cd964' });
-            player.addMastery(safeDt * 1.4);
-          }
-          break;
-        }
 
         // 18. Corrosive Beam
-        case 'acid_beam': {
-          if (leftDown) {
-            aimingPower = true;
-            const range = 135 + powerNorm * 190 + stage * 40;
-            const hit = raycastEnd(world, headX, headY, dirX, dirY, range, true, 16);
-            const r = Math.round(4 + powerNorm * 5);
-            commands.push({ type: 'void_rift', x: hit.x, y: hit.y, radius: r, power: powerMult * 0.85, stage });
-            commands.push({ type: 'brush', x: hit.x, y: hit.y, radius: Math.max(2, r - 1), mat: Mat.SMOKE, shape: 'circle', density: 0.55 });
-            vfx.push({ kind: 'energy_beam', x0: headX, y0: headY, x1: hit.x, y1: hit.y, width: 3.5 + powerNorm * 2, power: powerNorm, stage, alpha: 0.9, color: '#a8ff2e' });
-            vfx.push({ kind: 'aura_bubble', x: hit.x, y: hit.y, radius: r + 2, power: powerNorm, stage, color: '#a8ff2e' });
-            shake = Math.max(shake, 0.06);
-            player.addMastery(safeDt * 1.6);
-            if (this.loopCueTimer >= 0.14) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'void_rift', intensity: 0.45 + powerNorm * 0.4, x: hit.x, y: hit.y, stage });
-            }
-          }
-          break;
-        }
 
         // 19. Sandstorm Vortex
-        case 'sandstorm': {
-          if (leftDown) {
-            aimingPower = true;
-            const rad = 28 + powerNorm * 28;
-            const r = Math.round(7 + powerNorm * 9);
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: r, mat: Mat.SAND, shape: 'circle', density: 0.35 });
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: Math.max(3, r - 3), mat: Mat.SPACE_DUST, shape: 'circle', density: 0.2 });
-            commands.push({ type: 'gravity_well', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, strength: 1.6 * powerMult, release: false });
-            commands.push({ type: 'wind_brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, vx: Math.cos(this.voidRiftAge * 8) * 18, vy: -14 });
-            vfx.push({ kind: 'gravity_well', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, strength: 1.6 * powerMult, age: safeDt, stage });
-            player.addMastery(safeDt * 1.5);
-            if (this.loopCueTimer >= 0.14) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'super_breath', intensity: 0.55, x: input.mouseWorldX, y: input.mouseWorldY, stage });
-            }
-          }
-          break;
-        }
 
         // 20. Meteor Call
         case 'meteor_call': {
@@ -1657,22 +1532,6 @@ export class PowerSystem {
         }
 
         // 21. Seismic Slam
-        case 'seismic_slam': {
-          if (leftPressed && this.slamCooldown <= 0) {
-            this.slamCooldown = 0.5;
-            s.vy = Math.max(s.vy, 340);
-            const r = 24 + powerNorm * 24;
-            commands.push({ type: 'shockwave', x: s.x, y: s.y + 8, radius: r, power: powerMult * 1.45, heat: false, stage });
-            commands.push({ type: 'earth_pillar', x: s.x, y: s.y + 10, width: 7, height: 22, power: powerMult, stage });
-            commands.push({ type: 'earth_pillar', x: s.x - 12, y: s.y + 10, width: 5, height: 15, power: powerMult * 0.85, stage });
-            commands.push({ type: 'earth_pillar', x: s.x + 12, y: s.y + 10, width: 5, height: 15, power: powerMult * 0.85, stage });
-            vfx.push({ kind: 'aura_bubble', x: s.x, y: s.y + 8, radius: r, power: powerNorm, stage, color: '#b5834d' });
-            shake = Math.max(shake, 0.52);
-            player.addMastery(4.5);
-            audioCues.push({ kind: 'shockwave', intensity: 0.9, x: s.x, y: s.y, stage });
-          }
-          break;
-        }
 
         // 22. Magneto Pulse
         case 'magneto_pulse': {
@@ -1717,21 +1576,6 @@ export class PowerSystem {
         }
 
         // 24. Time Stasis
-        case 'time_stasis': {
-          if (leftDown) {
-            aimingPower = true;
-            const rad = 26 + powerNorm * 24;
-            commands.push({ type: 'gravity_flip', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, durationTicks: 16 });
-            commands.push({ type: 'wind_brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, vx: 0, vy: -3 });
-            vfx.push({ kind: 'aura_bubble', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, power: powerNorm, stage, color: '#d4b8ff' });
-            player.addMastery(safeDt * 1.6);
-            if (this.loopCueTimer >= 0.18) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'gravity_well', intensity: 0.4, x: input.mouseWorldX, y: input.mouseWorldY, stage });
-            }
-          }
-          break;
-        }
 
         // 25. Portal Gate
         case 'portal_gate': {
@@ -1768,21 +1612,6 @@ export class PowerSystem {
         }
 
         // 27. Matter Transmute
-        case 'matter_transmute': {
-          if (leftDown) {
-            aimingPower = true;
-            const r = Math.round(5 + powerNorm * 6);
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: r, mat: Mat.GOLD, shape: 'circle', density: 0.65 });
-            commands.push({ type: 'brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: Math.max(2, r - 2), mat: Mat.QUARTZ, shape: 'circle', density: 0.35 });
-            vfx.push({ kind: 'aura_bubble', x: input.mouseWorldX, y: input.mouseWorldY, radius: r + 3, power: powerNorm, stage, color: '#f2c335' });
-            player.addMastery(safeDt * 1.5);
-            if (this.loopCueTimer >= 0.18) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'wheel_select', intensity: 0.4, x: input.mouseWorldX, y: input.mouseWorldY, stage });
-            }
-          }
-          break;
-        }
 
         // 28. Orbital Laser
         case 'orbital_laser': {
@@ -1807,17 +1636,6 @@ export class PowerSystem {
         }
 
         // 30. Destructo Disc (Kienzan)
-        case 'destructo_disc': {
-          if ((leftPressed || leftDown) && this.discCooldown <= 0) {
-            this.discCooldown = 0.26;
-            aimingPower = true;
-            const speed = 380 + powerNorm * 160;
-            this.discs.push({ x: handX + dirX * 8, y: handY + dirY * 8, vx: dirX * speed, vy: dirY * speed, radius: 10 + powerNorm * 5, powerMult, stage, age: 0 });
-            audioCues.push({ kind: 'shockwave', intensity: 0.6, x: handX, y: handY, stage });
-            player.addMastery(2.5);
-          }
-          break;
-        }
 
         // 31. Spirit Bomb (Genki Dama)
         case 'spirit_bomb': {
@@ -1924,49 +1742,8 @@ export class PowerSystem {
         }
 
         // 34. Ultra Instinct
-        case 'ultra_instinct': {
-          if (leftDown) {
-            aimingPower = true;
-            const spd = 340 + powerNorm * 320;
-            const prevX = s.x;
-            const prevY = s.y;
-            s.x += dirX * spd * safeDt;
-            s.y += dirY * spd * safeDt;
-            s.vx = dirX * spd * 0.45;
-            s.vy = dirY * spd * 0.45;
-            commands.push({ type: 'aura', x: s.x, y: s.y, radius: 18 + powerNorm * 14, power: powerMult * 1.25, stage });
-            vfx.push({ kind: 'blink_flash', x0: prevX, y0: prevY, x1: s.x, y1: s.y, alpha: 0.9, color: '#d8f3ff' });
-            vfx.push({ kind: 'aura_bubble', x: s.x, y: s.y, radius: 16 + powerNorm * 10, power: 1.0, stage, color: '#d8f3ff' });
-            player.addMastery(safeDt * 2.0);
-            if (this.loopCueTimer >= 0.15) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'blink_dash', intensity: 0.55, x: s.x, y: s.y, stage });
-            }
-          }
-          break;
-        }
 
         // 35. Dragon Fist
-        case 'dragon_fist': {
-          if (leftDown) {
-            aimingPower = true;
-            const spd = 320 + powerNorm * 280;
-            s.x += dirX * spd * safeDt;
-            s.y += dirY * spd * safeDt;
-            s.vx = dirX * spd * 0.5;
-            s.vy = dirY * spd * 0.5;
-            commands.push({ type: 'void_rift', x: s.x + dirX * 10, y: s.y + dirY * 10, radius: 11 + powerNorm * 8, power: powerMult * 1.4, stage });
-            commands.push({ type: 'shockwave', x: s.x + dirX * 10, y: s.y + dirY * 10, radius: 18, power: powerMult, heat: true, stage });
-            vfx.push({ kind: 'energy_charge', x: s.x + dirX * 8, y: s.y + dirY * 8, radius: 14 + powerNorm * 8, charge: 1.0, color: '#ffb82e', stage });
-            shake = Math.max(shake, 0.25);
-            player.addMastery(safeDt * 2.2);
-            if (this.loopCueTimer >= 0.14) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'solar_flare', intensity: 0.75, x: s.x, y: s.y, stage });
-            }
-          }
-          break;
-        }
 
         // 36. Ki Blast Barrage
         case 'ki_blast_barrage': {
@@ -2007,42 +1784,8 @@ export class PowerSystem {
         }
 
         // 38. Mafuba Containment
-        case 'evil_containment': {
-          if (leftDown) {
-            aimingPower = true;
-            const rad = 28 + powerNorm * 28;
-            commands.push({ type: 'gravity_well', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, strength: 2.2 * powerMult, release: false });
-            commands.push({ type: 'wind_brush', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, vx: -Math.sin(this.loopCueTimer * 24) * 20, vy: Math.cos(this.loopCueTimer * 24) * 20 });
-            vfx.push({ kind: 'gravity_well', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad, strength: 2.2 * powerMult, age: 0.25, stage });
-            vfx.push({ kind: 'aura_bubble', x: input.mouseWorldX, y: input.mouseWorldY, radius: rad * 0.65, power: 0.9, stage, color: '#42f59b' });
-            player.addMastery(safeDt * 1.6);
-            if (this.loopCueTimer >= 0.16) {
-              this.loopCueTimer = 0;
-              audioCues.push({ kind: 'gravity_well', intensity: 0.6, x: input.mouseWorldX, y: input.mouseWorldY, stage });
-            }
-          }
-          break;
-        }
 
         // 39. Stardust Breaker
-        case 'stardust_breaker': {
-          if ((leftPressed || leftDown) && this.stardustCooldown <= 0) {
-            this.stardustCooldown = 0.45;
-            aimingPower = true;
-            const tx = input.mouseWorldX;
-            const ty = input.mouseWorldY;
-            commands.push({ type: 'void_rift', x: tx, y: ty, radius: 14 + powerNorm * 10, power: powerMult * 1.4, stage });
-            commands.push({ type: 'shockwave', x: tx, y: ty, radius: 26 + powerNorm * 18, power: powerMult * 1.5, heat: false, stage });
-            commands.push({ type: 'brush', x: tx, y: ty, radius: 8, mat: Mat.SPACE_DUST, shape: 'circle', density: 0.7 });
-            vfx.push({ kind: 'shockwave_ring', x: tx, y: ty, radius: 4, maxRadius: 46, alpha: 0.95, color: '#ff7af5', heat: false });
-            vfx.push({ kind: 'shockwave_ring', x: tx, y: ty, radius: 2, maxRadius: 32, alpha: 0.95, color: '#63f5ff', heat: false });
-            vfx.push({ kind: 'shockwave_ring', x: tx, y: ty, radius: 2, maxRadius: 20, alpha: 0.95, color: '#ffe34d', heat: false });
-            shake = Math.max(shake, 0.55);
-            player.addMastery(4.0);
-            audioCues.push({ kind: 'shockwave', intensity: 0.95, x: tx, y: ty, stage });
-          }
-          break;
-        }
 
         // 40. Frieza Supernova (Death Ball: grows with charge, power level & transformation!)
         case 'frieza_supernova': {
@@ -2181,25 +1924,6 @@ export class PowerSystem {
         }
 
         // 46. Thermal Inversion Pulse — mirrors the local heat gradient
-        case 'thermal_inversion': {
-          if (leftDown) {
-            aimingPower = true;
-            const tx = input.mouseWorldX;
-            const ty = input.mouseWorldY;
-            const radius = 16 + powerNorm * 26 + stage * 7;
-            // Fire immediately on press, then on a fixed cadence while held.
-            this.thermalPulseCooldown = Math.max(0, this.thermalPulseCooldown - safeDt);
-            if (this.thermalPulseCooldown <= 0) {
-              this.thermalPulseCooldown = 0.22;
-              commands.push({ type: 'thermal_inversion', x: tx, y: ty, radius, power: powerNorm, stage });
-              vfx.push({ kind: 'aura_bubble', x: tx, y: ty, radius, power: powerNorm, stage, color: '#9be7ff' });
-              vfx.push({ kind: 'shockwave_ring', x: tx, y: ty, radius: radius * 0.4, maxRadius: radius, alpha: 0.8, color: '#d8f3ff', heat: false });
-              audioCues.push({ kind: 'cryo_breath', intensity: 0.5 + powerNorm * 0.3, x: tx, y: ty, stage });
-            }
-            player.addMastery(safeDt * 1.4);
-          }
-          break;
-        }
       }
     }
 
@@ -2430,23 +2154,6 @@ export class PowerSystem {
           alpha: 1 - bolt.age / bolt.maxAge,
           color: bolt.color,
           stage: bolt.stage,
-        });
-      }
-    }
-
-    for (let i = this.earthPillars.length - 1; i >= 0; i--) {
-      const ep = this.earthPillars[i];
-      ep.age += safeDt;
-      if (ep.age >= ep.maxAge) {
-        this.earthPillars.splice(i, 1);
-      } else {
-        vfx.push({
-          kind: 'earth_pillar',
-          x: ep.x,
-          y: ep.y,
-          width: ep.width,
-          height: ep.height,
-          alpha: 1 - ep.age / ep.maxAge,
         });
       }
     }

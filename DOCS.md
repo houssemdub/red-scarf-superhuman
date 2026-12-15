@@ -15,7 +15,7 @@ Red-Scarf/
 │   └── icons/                  # Transparent-BG pixel-art PWA icons
 ├── src/
 │   ├── main.ts                 # Game loop, DPR sync, camera, spawn & UI wiring
-│   ├── types.ts                # Shared enums, 11 Evolution Stages, 46 Powers, Worker protocol
+│   ├── types.ts                # Shared enums, 11 Evolution Stages, 29 Powers, Worker protocol
 │   ├── styles.css              # Zero-blur Ink, Bone & Crimson theme
 │   ├── audio/soundEngine.ts    # Procedural Web Audio synthesizer & bass limiter
 │   ├── ecosystem/ecosystem.ts  # Sparse peaceful wildlife with per-chunk caps
@@ -24,7 +24,7 @@ Red-Scarf/
 │   │   ├── ikRig.ts            # Clamped 2-bone IK + 13-14px pixel-hero pose blender
 │   │   ├── scarf.ts            # 16-node Verlet crimson scarf + Mach ribbons
 │   │   └── playerController.ts # Movement, flight, meditation, anti-stuck, 11 stages
-│   ├── powers/powerSystem.ts   # 46 powers + dual-mode Tap/Hold Radial Wheel
+│   ├── powers/powerSystem.ts   # 29 powers + dual-mode Tap/Hold Radial Wheel
 │   ├── render/
 │   │   ├── pixelDraw.ts        # Integer world-grid Bresenham/pixel sprite rasterizer
 │   │   ├── webglRenderer.ts    # WebGL2 terrain/sky/starfield + separable Gaussian bloom
@@ -69,7 +69,7 @@ Red-Scarf/
 | `IX` | Abyssal Nova | `10.2×` / `13.0×` | Magenta-pink nova corona |
 | `X` | Scarlet Zenith | `12.2×` / `16.5×` | Radiant scarlet-gold zenith aura |
 
-### 46 Superhuman Powers (`Tab` or `Middle Click`)
+### 29 Superhuman Powers (`Tab` or `Middle Click`)
 Includes elemental, kinetic, spatial, tectonic, and cosmic abilities (plus 14 core signature powers below):
 1. **Heat Vision** (`HOLD LMB`) — Dual thermal beams that melt rock/sand into magma/glass.
 2. **Charged Beam Wave** (`HOLD & RELEASE LMB`) — Carves tunnels through terrain.

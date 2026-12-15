@@ -329,7 +329,7 @@ describe('PlayerController & PowerSystem', () => {
     expect(player.state.grounded).toBe(true);
 
     // Verify all 14 powers exist in POWER_LIST and can be selected + updated without error
-    expect(POWER_LIST.length).toBe(46);
+    expect(POWER_LIST.length).toBe(29);
     for (const meta of POWER_LIST) {
       powers.selectPower(meta.id);
       input.mouseWorldX = player.state.x + 60;
@@ -589,7 +589,7 @@ describe('PlayerController & PowerSystem', () => {
     expect(world.isSolid(Math.floor(player.state.x), Math.floor(player.state.y + player.state.halfHeight - 0.5))).toBe(false);
   });
 
-  it('emits expected WorkerCommands and ActiveVFX for all 4 new powers (lightning_strike, earth_pillar, solar_flare, void_rift)', () => {
+  it('emits expected WorkerCommands and ActiveVFX for all 3 new powers (lightning_strike, solar_flare, void_rift)', () => {
     const world = createFlatWorld(40);
     const input = new InputManager('zqsd', undefined, false);
     const player = new PlayerController(0, 20);
@@ -610,28 +610,7 @@ describe('PlayerController & PowerSystem', () => {
     input.mouseLeftPressed = false;
     input.endFrame();
 
-    // 2. earth_pillar
-    powers.selectPower('earth_pillar');
-    input.mouseWorldX = 65;
-    input.mouseWorldY = 40;
-    input.mouseLeft = true;
-    input.mouseLeftPressed = true;
-    const pillarOut = powers.update(input, player, world, 1 / 60);
-    const pillarCmd = pillarOut.commands.find((c) => c.type === 'earth_pillar');
-    expect(pillarCmd).toBeDefined();
-    if (pillarCmd && pillarCmd.type === 'earth_pillar') {
-      expect(pillarCmd.width).toBeGreaterThanOrEqual(6);
-      expect(pillarCmd.width).toBeLessThanOrEqual(18);
-      expect(pillarCmd.height).toBeGreaterThanOrEqual(18);
-      expect(pillarCmd.height).toBeLessThanOrEqual(68);
-    }
-    expect(pillarOut.vfx.some((v) => v.kind === 'earth_pillar')).toBe(true);
-    expect(pillarOut.vfx.some((v) => v.kind === 'shockwave_ring')).toBe(true);
-    input.mouseLeft = false;
-    input.mouseLeftPressed = false;
-    input.endFrame();
-
-    // 3. solar_flare (hold to charge -> solar_charge VFX, release -> solar_flare command + solar_orb VFX)
+    // 2. solar_flare (hold to charge -> solar_charge VFX, release -> solar_flare command + solar_orb VFX)
     powers.selectPower('solar_flare');
     input.mouseWorldX = 110;
     input.mouseWorldY = 25;

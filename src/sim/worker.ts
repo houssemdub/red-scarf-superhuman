@@ -401,10 +401,6 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       physics.applyLightningBolt(cmd.x0, cmd.y0, cmd.x1, cmd.y1, cmd.power, cmd.stage);
       break;
 
-    case 'earth_pillar':
-      physics.applyEarthPillar(cmd.x, cmd.y, cmd.width, cmd.height, cmd.power, cmd.stage);
-      break;
-
     case 'solar_flare':
       physics.spawnSolarFlare(cmd.x, cmd.y, cmd.vx, cmd.vy, cmd.radius, cmd.power, cmd.stage);
       break;

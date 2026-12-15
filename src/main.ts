@@ -38,7 +38,9 @@ import { SettingsModal } from './ui/settingsModal.ts';
 import { getBiomeAt, getSpawnCampY, getSurfaceY } from './world/worldGen.ts';
 
 const SETTINGS_STORAGE_KEY = 'red-scarf-settings-v1';
-const DEFAULT_SEED = 7429183;
+function randomSeed(): number {
+  return Math.floor(Math.random() * 900000) + 100000;
+}
 
 const MAT_COLOR_LOOKUP = new Map<Mat, string>();
 for (const d of MATERIAL_DEFS) {
@@ -134,7 +136,7 @@ function bootstrap(): void {
   }
 
   let settings = loadSettings();
-  let worldSeed = DEFAULT_SEED;
+  let worldSeed = randomSeed();
 
   const sandboxState: SandboxState = {
     tool: 'brush',
@@ -477,10 +479,6 @@ function bootstrap(): void {
       case 'lightning_strike':
         sound.playSonicBoom(Math.min(1, cue.intensity * 0.75));
         activeShockwaves.push({ x: cue.x, y: cue.y, radius: 85 });
-        break;
-      case 'earth_pillar':
-        sound.playLandingImpact(Math.min(1, cue.intensity));
-        activeShockwaves.push({ x: cue.x, y: cue.y, radius: 80 });
         break;
       case 'solar_flare':
         sound.playExplosion(Math.min(1, cue.intensity));
@@ -1130,18 +1128,6 @@ function bootstrap(): void {
             radius: v.radius,
             age: v.age,
           };
-          break;
-        case 'earth_pillar':
-          rings.push({
-            x: v.x,
-            y: v.y,
-            radius: v.width * 0.7,
-            maxRadius: v.width * 1.4,
-            alpha: v.alpha * 0.75,
-            color: '#c48f56',
-            lineWidth: 2,
-            aspect: 0.35,
-          });
           break;
       }
     }

@@ -29,9 +29,9 @@ function ambientWorld() {
 }
 
 describe('composed power archetypes', () => {
-  const ids = ['implosion', 'arc_chain', 'thermal_inversion'] as const;
+  const ids = ['implosion', 'arc_chain'] as const;
 
-  it('registers all three in POWER_LIST with unique ids', () => {
+  it('registers all in POWER_LIST with unique ids', () => {
     const all = POWER_LIST.map((p) => p.id);
     expect(new Set(all).size).toBe(all.length);
     for (const id of ids) expect(all).toContain(id);
