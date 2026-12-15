@@ -329,7 +329,7 @@ describe('PlayerController & PowerSystem', () => {
     expect(player.state.grounded).toBe(true);
 
     // Verify all 14 powers exist in POWER_LIST and can be selected + updated without error
-    expect(POWER_LIST.length).toBe(43);
+    expect(POWER_LIST.length).toBe(46);
     for (const meta of POWER_LIST) {
       powers.selectPower(meta.id);
       input.mouseWorldX = player.state.x + 60;

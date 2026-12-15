@@ -53,9 +53,13 @@ export const enum Mat {
   // Camp & Cozy Structures
   TENT_CLOTH = 44,
   EMBER = 45,
+  // Advanced Simulant Matter (Phase 5 expansion)
+  BRINE = 46,
+  SALT = 47,
+  LUMEN_CRYSTAL = 48,
 }
 
-export const MAT_COUNT = 46;
+export const MAT_COUNT = 49;
 
 export const enum StateKind {
   EMPTY = 0,
@@ -92,6 +96,12 @@ export interface MaterialDef {
   flammable: number; // 0..1 chance to ignite from heat/fire
   defaultTemp: number;
   viscosity: number; // 1 = fast liquid (water), higher = slower (magma/oil)
+  /**
+   * Volumetric heat capacity, relative to water = 1. Higher values resist temperature
+   * change, so dense metals and deep rock act as heat sinks against magma and plasma.
+   * Defaults to `clamp(density / 1000, 0.25, 10)`.
+   */
+  heatCapacity?: number;
 }
 
 export interface ReactionRule {
@@ -161,6 +171,11 @@ const DEFS: MaterialDef[] = [
   // Camp & Cozy Structures
   { id: Mat.TENT_CLOTH, name: 'Tent Canvas', category: 'flora', state: StateKind.SOLID, color: '#c43b31', silhouette: 0.05, emissive: 0.02, density: 420, hardness: 0.12, conductivity: 0.08, electric: 0, tempHigh: 260, stateHigh: Mat.FIRE, tempLow: -9999, stateLow: Mat.TENT_CLOTH, breakInto: Mat.ASH, maxSpan: 0, flammable: 0.5, defaultTemp: 20, viscosity: 1 },
   { id: Mat.EMBER, name: 'Campfire Ember', category: 'special', state: StateKind.SOLID, color: '#ff6a1a', silhouette: 0.0, emissive: 0.92, density: 850, hardness: 0.35, conductivity: 0.25, electric: 0, tempHigh: 1800, stateHigh: Mat.MAGMA, tempLow: 40, stateLow: Mat.HARDWOOD, breakInto: Mat.ASH, maxSpan: 0, flammable: 0, defaultTemp: 420, viscosity: 1 },
+
+  // Advanced Simulant Matter: conductive brine, salt residue, and living light crystal
+  { id: Mat.BRINE, name: 'Conductive Brine', category: 'fluid', state: StateKind.LIQUID, color: '#3f8fa8', silhouette: 0.15, emissive: 0.0, density: 1130, hardness: 0, conductivity: 0.62, electric: 0.8, tempHigh: 104, stateHigh: Mat.SALT, tempLow: -18, stateLow: Mat.ICE, breakInto: Mat.WATER, maxSpan: 0, flammable: 0, defaultTemp: 18, viscosity: 2 },
+  { id: Mat.SALT, name: 'Salt Residue', category: 'mineral', state: StateKind.POWDER, color: '#e8eef2', silhouette: 0.12, emissive: 0, density: 2160, hardness: 0.15, conductivity: 0.18, electric: 0, tempHigh: 801, stateHigh: Mat.MOLTEN_GLASS, tempLow: -9999, stateLow: Mat.SALT, breakInto: Mat.SAND, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
+  { id: Mat.LUMEN_CRYSTAL, name: 'Lumen Crystal', category: 'mineral', state: StateKind.SOLID, color: '#66ffd8', silhouette: 0.0, emissive: 0.78, density: 2380, hardness: 0.3, conductivity: 0.3, electric: 0.1, tempHigh: 1240, stateHigh: Mat.MOLTEN_GLASS, tempLow: -9999, stateLow: Mat.LUMEN_CRYSTAL, breakInto: Mat.QUARTZ, maxSpan: 0, flammable: 0, defaultTemp: 18, viscosity: 1 },
 ];
 
 export const MATERIAL_DEFS: readonly MaterialDef[] = DEFS;
@@ -182,6 +197,7 @@ export const MAT_SILHOUETTE = new Float32Array(256);
 export const MAT_FLAMMABLE = new Float32Array(256);
 export const MAT_DEFAULT_TEMP = new Float32Array(256);
 export const MAT_VISCOSITY = new Uint8Array(256);
+export const MAT_HEAT_CAPACITY = new Float32Array(256);
 export const MAT_NAME: string[] = new Array(256).fill('Air');
 
 // 256x1 RGBA8 palette LUT for WebGL2 fragment shader:
@@ -213,6 +229,11 @@ for (const d of DEFS) {
   MAT_DEFAULT_TEMP[id] = d.defaultTemp;
   MAT_VISCOSITY[id] = d.viscosity;
   MAT_NAME[id] = d.name;
+
+  // Volumetric heat capacity. Density is a good proxy for equal-volume cells: rock and
+  // metal hold far more heat per cell than water, air holds almost none.
+  MAT_HEAT_CAPACITY[id] =
+    d.heatCapacity ?? Math.min(10, Math.max(0.25, d.density / 1000));
 
   const [r, g, b] = hexToRgb(d.color);
   const o0 = id * 4;
@@ -276,6 +297,20 @@ addReaction(Mat.FIRE, Mat.GRASS, { outA: Mat.FIRE, outB: Mat.ASH, chance: 0.2 })
 // Ash fertilizes topsoil into grass; water slowly erodes sandstone
 addReaction(Mat.ASH, Mat.WATER, { outA: Mat.TOPSOIL, outB: Mat.WATER, chance: 0.04 });
 addReaction(Mat.WATER, Mat.SANDSTONE, { outA: Mat.WATER, outB: Mat.WET_SAND, chance: 0.0005 });
+
+// Phase 5 simulants: salt dissolves into brine, brine boils down to salt residue,
+// and quartz grows into lumen crystal where brine and warmth meet.
+addReaction(Mat.SALT, Mat.WATER, { outA: Mat.BRINE, outB: Mat.BRINE, chance: 0.08 });
+addReaction(Mat.SALT, Mat.MUD, { outA: Mat.BRINE, outB: Mat.TOPSOIL, chance: 0.02 });
+addReaction(Mat.BRINE, Mat.FIRE, { outA: Mat.SALT, outB: Mat.STEAM, chance: 0.5, tempDelta: -120 });
+addReaction(Mat.FIRE, Mat.BRINE, { outA: Mat.STEAM, outB: Mat.SALT, chance: 0.5, tempDelta: -120 });
+addReaction(Mat.BRINE, Mat.MAGMA, { outA: Mat.SALT, outB: Mat.OBSIDIAN, chance: 0.4, tempDelta: -450 });
+addReaction(Mat.LUMEN_CRYSTAL, Mat.BRINE, { outA: Mat.LUMEN_CRYSTAL, outB: Mat.SALT, chance: 0.02 });
+addReaction(Mat.QUARTZ, Mat.BRINE, { outA: Mat.LUMEN_CRYSTAL, outB: Mat.SALT, chance: 0.004 });
+// Lookup is directional, so the brine-as-active-cell side needs its own entry.
+addReaction(Mat.BRINE, Mat.QUARTZ, { outA: Mat.SALT, outB: Mat.LUMEN_CRYSTAL, chance: 0.004 });
+addReaction(Mat.QUARTZ, Mat.MAGMA, { outA: Mat.LUMEN_CRYSTAL, outB: Mat.BASALT, chance: 0.01, tempDelta: -120 });
+addReaction(Mat.SPARK, Mat.LUMEN_CRYSTAL, { outA: Mat.SPARK, outB: Mat.LUMEN_CRYSTAL, chance: 0.25, tempDelta: 40 });
 
 export function lookupReaction(matA: number, matB: number): ReactionRule | undefined {
   return REACTIONS.get((matA << 8) | matB);

@@ -385,6 +385,10 @@ export class PowerSystem {
   private cursorVelY = 0;
 
   private isHoldingGravity = false;
+  private isHoldingImplosion = false;
+  private implosionX = 0;
+  private implosionY = 0;
+  private implosionAge = 0;
   private gravityX = 0;
   private gravityY = 0;
   private gravityAge = 0;
@@ -418,6 +422,8 @@ export class PowerSystem {
   private kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerMult: number; stage: EvolutionStage; age: number }> = [];
   private friezaOrbs: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerScale: number; stage: EvolutionStage; age: number }> = [];
   private loopCueTimer = 0;
+  /** Cadence for the Thermal Inversion pulse, independent of the shared loop cue timer. */
+  private thermalPulseCooldown = 0;
 
   private wheelToggleLocked = false;
   private wheelHeldTime = 0;
@@ -2083,6 +2089,114 @@ export class PowerSystem {
             vfx.push({ kind: 'shockwave_ring', x: startX, y: startY, radius: 5, maxRadius: orbR * 2.2, alpha: 0.95, color: '#ff521c', heat: true });
             audioCues.push({ kind: 'solar_flare', intensity: 1.0, x: startX, y: startY, stage });
             player.addMastery(4.5 + charge * 7.5);
+          }
+          break;
+        }
+
+        // 44. Implosion Singularity — composes gravity_well pull + release blast
+        case 'implosion': {
+          if (leftDown) {
+            aimingPower = true;
+            this.isHoldingImplosion = true;
+            this.implosionX = input.mouseWorldX;
+            this.implosionY = input.mouseWorldY;
+            this.implosionAge += safeDt;
+            const radius = 22 + powerNorm * 44 + stage * 12;
+            commands.push({ type: 'gravity_well', x: this.implosionX, y: this.implosionY, radius, strength: powerMult * 1.25, release: false });
+            vfx.push({ kind: 'gravity_well', x: this.implosionX, y: this.implosionY, radius, strength: powerNorm, age: this.implosionAge, stage });
+            shake = Math.max(shake, 0.05 + powerNorm * 0.12);
+            player.addMastery(safeDt * 2.2);
+            if (this.loopCueTimer >= 0.18) {
+              this.loopCueTimer = 0;
+              audioCues.push({ kind: 'gravity_well', intensity: 0.5 + powerNorm * 0.45, x: this.implosionX, y: this.implosionY, stage });
+            }
+          } else if (this.isHoldingImplosion) {
+            this.isHoldingImplosion = false;
+            const radius = 26 + powerNorm * 56 + stage * 14;
+            commands.push({ type: 'gravity_well', x: this.implosionX, y: this.implosionY, radius, strength: powerMult * 1.8, release: true });
+            commands.push({ type: 'shockwave', x: this.implosionX, y: this.implosionY, radius: radius * 0.7, power: powerMult * 1.3, heat: false, stage });
+            vfx.push({ kind: 'shockwave_ring', x: this.implosionX, y: this.implosionY, radius: 4, maxRadius: radius * 1.3, alpha: 0.95, color: '#b96bff', heat: false });
+            this.rings.push({ x: this.implosionX, y: this.implosionY, maxRadius: radius * 1.2, heat: false, color: '#c76bff', age: 0, maxAge: 0.55 });
+            shake = Math.max(shake, 0.3 + powerNorm * 0.35);
+            player.addMastery(2.5 + powerNorm * 2);
+            audioCues.push({ kind: 'shockwave', intensity: 0.8, x: this.implosionX, y: this.implosionY, stage });
+            this.implosionAge = 0;
+          }
+          break;
+        }
+
+        // 45. Arc Chain — lightning that hops between nearby conductors
+        case 'arc_chain': {
+          if (leftDown) {
+            aimingPower = true;
+            const tx = input.mouseWorldX;
+            const ty = input.mouseWorldY;
+            commands.push({ type: 'lightning_bolt', x0: handX, y0: handY, x1: tx, y1: ty, power: powerMult, stage });
+            vfx.push({ kind: 'lightning_bolt', x0: handX, y0: handY, x1: tx, y1: ty, alpha: 0.95, color: '#7df9ff', stage });
+
+            let fromX = tx;
+            let fromY = ty;
+            const maxHops = 2 + Math.min(2, Math.floor(stage / 4));
+            const reach = 18 + powerNorm * 16;
+            for (let h = 0; h < maxHops; h++) {
+              let bestX = 0;
+              let bestY = 0;
+              let bestD = reach * reach;
+              for (let a = 0; a < 12; a++) {
+                const ang = (a / 12) * Math.PI * 2 + h * 0.7;
+                for (let dist = 5; dist <= reach; dist += 4) {
+                  const nx = Math.round(fromX + Math.cos(ang) * dist);
+                  const ny = Math.round(fromY + Math.sin(ang) * dist);
+                  const m = world.getMat(nx, ny);
+                  const conductive =
+                    m === Mat.WATER || m === Mat.BRINE || m === Mat.IRON ||
+                    m === Mat.COPPER || m === Mat.GOLD || m === Mat.SPARK || m === Mat.MAGMA;
+                  if (!conductive) continue;
+                  const d2 = dist * dist;
+                  if (d2 < bestD) {
+                    bestD = d2;
+                    bestX = nx;
+                    bestY = ny;
+                  }
+                  break;
+                }
+              }
+              if (bestD >= reach * reach) break;
+              commands.push({ type: 'lightning_bolt', x0: fromX, y0: fromY, x1: bestX, y1: bestY, power: powerMult * 0.75, stage });
+              commands.push({ type: 'thermal_brush', x: bestX, y: bestY, radius: 6, deltaTemp: 140 });
+              vfx.push({ kind: 'lightning_bolt', x0: fromX, y0: fromY, x1: bestX, y1: bestY, alpha: 0.8, color: '#b3ffff', stage });
+              fromX = bestX;
+              fromY = bestY;
+            }
+
+            commands.push({ type: 'thermal_brush', x: tx, y: ty, radius: 8, deltaTemp: 200 });
+            shake = Math.max(shake, 0.1);
+            player.addMastery(safeDt * 1.8);
+            if (this.loopCueTimer >= 0.13) {
+              this.loopCueTimer = 0;
+              audioCues.push({ kind: 'lightning_strike', intensity: 0.6, x: tx, y: ty, stage });
+            }
+          }
+          break;
+        }
+
+        // 46. Thermal Inversion Pulse — mirrors the local heat gradient
+        case 'thermal_inversion': {
+          if (leftDown) {
+            aimingPower = true;
+            const tx = input.mouseWorldX;
+            const ty = input.mouseWorldY;
+            const radius = 16 + powerNorm * 26 + stage * 7;
+            // Fire immediately on press, then on a fixed cadence while held.
+            this.thermalPulseCooldown = Math.max(0, this.thermalPulseCooldown - safeDt);
+            if (this.thermalPulseCooldown <= 0) {
+              this.thermalPulseCooldown = 0.22;
+              commands.push({ type: 'thermal_inversion', x: tx, y: ty, radius, power: powerNorm, stage });
+              vfx.push({ kind: 'aura_bubble', x: tx, y: ty, radius, power: powerNorm, stage, color: '#9be7ff' });
+              vfx.push({ kind: 'shockwave_ring', x: tx, y: ty, radius: radius * 0.4, maxRadius: radius, alpha: 0.8, color: '#d8f3ff', heat: false });
+              audioCues.push({ kind: 'cryo_breath', intensity: 0.5 + powerNorm * 0.3, x: tx, y: ty, stage });
+            }
+            player.addMastery(safeDt * 1.4);
           }
           break;
         }

@@ -1075,20 +1075,24 @@ export class PlayerController {
     }
 
     // 7. Swept collision integration against WorldGridView
+    // Substeps never exceed half a cell so a 1-cell wall cannot be tunneled through.
+    // `safeDt` is clamped to 0.05 s, keeping the worst-case substep count bounded.
     const preImpactVy = s.vy;
     const totalDx = s.vx * safeDt;
     const totalDy = s.vy * safeDt;
     const maxDisp = Math.max(Math.abs(totalDx), Math.abs(totalDy));
-    const steps = Math.max(1, Math.min(20, Math.ceil(maxDisp / 2.2)));
+    const steps = Math.max(1, Math.ceil(maxDisp / 0.5));
     const stepDx = totalDx / steps;
     const stepDy = totalDy / steps;
 
     let hitFloor = false;
     let hitWall = false;
+    let blockedX = false;
+    let blockedY = false;
 
     for (let i = 0; i < steps; i++) {
       // Horizontal move + slope step-up
-      if (stepDx !== 0) {
+      if (!blockedX && stepDx !== 0) {
         const nextX = s.x + stepDx;
         if (!this.overlapsSolid(world, nextX, s.y)) {
           s.x = nextX;
@@ -1105,15 +1109,17 @@ export class PlayerController {
           if (!stepped) {
             s.vx = 0;
             hitWall = true;
+            blockedX = true;
           }
         } else {
           s.vx = 0;
           hitWall = true;
+          blockedX = true;
         }
       }
 
       // Vertical move
-      if (stepDy !== 0) {
+      if (!blockedY && stepDy !== 0) {
         const nextY = s.y + stepDy;
         if (!this.overlapsSolid(world, s.x, nextY)) {
           s.y = nextY;
@@ -1122,8 +1128,11 @@ export class PlayerController {
             hitFloor = true;
           }
           s.vy = 0;
+          blockedY = true;
         }
       }
+
+      if (blockedX && blockedY) break;
     }
 
     // Ground & wall contact checks

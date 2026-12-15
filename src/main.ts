@@ -183,15 +183,23 @@ function bootstrap(): void {
   const extraRings: OverlayRingVFX[] = [];
   const extraParticles: OverlayParticleVFX[] = [];
   const activeShockwaves: ShockwaveSource[] = [];
+  // Reused each frame: Mach cone ring + any live detonation rings, for screen-space refraction.
+  const refractionShocks: Array<{ x: number; y: number; radius: number; strength: number }> = [];
 
   // Sim worker bridge
   let lastUploadedFrame = -1;
   const sim = new SimWorkerBridge((bridge) => {
     const snap = bridge.getSnapshot();
-    if (snap && bridge.frameVersion !== lastUploadedFrame) {
-      lastUploadedFrame = bridge.frameVersion;
-      rendererGL.uploadGrid(snap, bridge.width, bridge.height);
-    }
+    // Nothing changed this tick: keep the existing texture, upload nothing.
+    if (!snap || bridge.frameVersion === lastUploadedFrame) return;
+    if (bridge.dirtyW <= 0 || bridge.dirtyH <= 0) return;
+    lastUploadedFrame = bridge.frameVersion;
+    rendererGL.uploadGrid(snap, bridge.width, bridge.height, {
+      x: bridge.dirtyX,
+      y: bridge.dirtyY,
+      w: bridge.dirtyW,
+      h: bridge.dirtyH,
+    });
   });
 
   const finishWorldLoad = (): void => {
@@ -747,13 +755,21 @@ function bootstrap(): void {
       const simStepPeriod = 1 / settings.simulation.tickRate;
       simAccum += simDt;
       if (simAccum >= simStepPeriod) {
-        simAccum = Math.min(simAccum - simStepPeriod, simStepPeriod);
-        sim.step(
-          player.state.x,
-          player.state.y,
-          sandboxState.timeOfDay,
-          sandboxState.weather
-        );
+        // Only consume accumulated time when the worker actually accepted the tick,
+        // otherwise simulation silently falls behind player input.
+        if (
+          sim.step(
+            player.state.x,
+            player.state.y,
+            sandboxState.timeOfDay,
+            sandboxState.weather
+          )
+        ) {
+          simAccum = Math.min(simAccum - simStepPeriod, simStepPeriod);
+        } else {
+          // Worker still busy: cap backlog to one tick so recovery never bursts.
+          simAccum = Math.min(simAccum, simStepPeriod);
+        }
       }
 
       // Update sparse peaceful ecosystem (meditation calms & attracts nearby wildlife)
@@ -845,6 +861,17 @@ function bootstrap(): void {
     const shakeY = (Math.random() - 0.5) * 2 * shakeMag;
     const renderCamX = camX + shakeX;
     const renderCamY = camY + shakeY;
+
+    refractionShocks.length = 0;
+    if (player.state.machConeActive || player.state.supersonic) {
+      const speed = Math.hypot(player.state.vx, player.state.vy);
+      refractionShocks.push({
+        x: player.state.x,
+        y: player.state.y,
+        radius: 14 + Math.min(26, speed * 0.006),
+        strength: Math.min(1, speed / 900),
+      });
+    }
 
     // Layer 1: WebGL2 terrain, sky, starfield, blackbody glow, bloom
     // WebGL2 gl_FragCoord is in physical pixels, so u_zoom includes viewDpr to match OverlayRenderer 1:1
@@ -1207,6 +1234,7 @@ function bootstrap(): void {
       inspectScreenY: input.mouseScreenY,
       hoverInfo,
       bindings: input.getBindings(),
+      warning: sim.getFatalError(),
       auraActive: player.state.auraActive,
       meditating: player.state.meditating,
       zoom: settings.graphics.zoom,

@@ -3,6 +3,44 @@ import { CHUNK_CELLS } from './cell.ts';
 const MAX_RUN = 0xffff;
 const BYTES_PER_RUN = 6;
 
+/** Raw Uint32Array payload: one format byte followed by the little-endian cells. */
+const FORMAT_RAW = 0x00;
+
+/**
+ * Encodes a chunk for the session cache, choosing the smaller of the two formats.
+ * Wire format is self-tagging:
+ *   - raw  : [0x00, then ceil(len/4) * 4 bytes of cell data]
+ *   - RLE  : [0x01, then 6-byte runs of [runCount: uint16, cellValue: uint32]]
+ * High-entropy chunks would otherwise expand by 50% under RLE, so raw wins there.
+ */
+export function encodeChunk(buffer: Uint32Array): Uint8Array {
+  const rle = encodeChunkRLE(buffer);
+  const rawLen = 1 + buffer.byteLength;
+  if (rawLen < 1 + rle.byteLength) {
+    const out = new Uint8Array(rawLen);
+    out[0] = FORMAT_RAW;
+    out.set(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength), 1);
+    return out;
+  }
+  const out = new Uint8Array(rle.byteLength + 1);
+  out[0] = 0x01;
+  out.set(rle, 1);
+  return out;
+}
+
+/** Decodes a buffer produced by {@link encodeChunk} back into a Uint32Array. */
+export function decodeChunk(bytes: Uint8Array): Uint32Array {
+  if (bytes.length === 0) return new Uint32Array(0);
+  if (bytes[0] === FORMAT_RAW) {
+    const payload = bytes.subarray(1);
+    const words = payload.length >>> 2;
+    const out = new Uint32Array(words);
+    new Uint8Array(out.buffer).set(payload.subarray(0, words << 2));
+    return out;
+  }
+  return decodeChunkRLE(bytes.subarray(1));
+}
+
 /**
  * Lossless RLE encoder for chunk cell arrays.
  * Wire format per run (6 bytes, little-endian):

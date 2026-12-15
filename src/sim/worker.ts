@@ -35,23 +35,73 @@ let lastStepX = 0;
 let lastStepY = 0;
 
 function acquireBuffer(byteLength: number): ArrayBuffer {
-  while (recycledBuffers.length > 0) {
-    const buf = recycledBuffers.pop()!;
-    if (buf.byteLength === byteLength) {
+  // Reuse any returned buffer large enough; the receiver only reads the rect it was told about.
+  for (let i = recycledBuffers.length - 1; i >= 0; i--) {
+    if (recycledBuffers[i].byteLength >= byteLength) {
+      const buf = recycledBuffers[i];
+      recycledBuffers.splice(i, 1);
       return buf;
     }
   }
   return new ArrayBuffer(byteLength);
 }
 
+// Rectangle painted by snapshot overlays (projectiles, TK, solar flares) last frame.
+// Its pixels must be re-uploaded this frame to erase the previous position.
+let lastOverlayRect: { x: number; y: number; w: number; h: number } | null = null;
+
+// Persistent full-window RGBA8 snapshot. Only the changed rectangle is packed each
+// frame, so this buffer (not a recycled one) is the source of truth.
+let frameBuf = new Uint8Array(0);
+let frameW = 0;
+let frameH = 0;
+
+function ensureFrameBuffer(width: number, height: number): void {
+  if (frameW !== width || frameH !== height || frameBuf.length !== width * height * 4) {
+    frameBuf = new Uint8Array(width * height * 4);
+    frameW = width;
+    frameH = height;
+  }
+}
+
 function emitFrameSnapshot(timeOfDay: number, events: SimEvent[]): void {
   const { originX, originY, width, height } = chunks.getOrigin();
-  const byteLength = width * height * 4;
-  const buffer = acquireBuffer(byteLength);
-  const view = new Uint8Array(buffer);
+  ensureFrameBuffer(width, height);
 
-  chunks.packSnapshot(view, timeOfDay);
-  physics.overlaySnapshot(view, originX, originY, width, height);
+  chunks.packSnapshot(frameBuf, timeOfDay);
+  const overlayRect = physics.overlaySnapshot(frameBuf, originX, originY, width, height);
+
+  // Union of cells changed by physics, painted by overlays now, and painted last frame.
+  const rects = [chunks.getDirtyRect(), overlayRect, lastOverlayRect];
+  let x0 = width;
+  let y0 = height;
+  let x1 = 0;
+  let y1 = 0;
+  for (const r of rects) {
+    if (!r || r.w <= 0 || r.h <= 0) continue;
+    if (r.x < x0) x0 = r.x;
+    if (r.y < y0) y0 = r.y;
+    if (r.x + r.w > x1) x1 = r.x + r.w;
+    if (r.y + r.h > y1) y1 = r.y + r.h;
+  }
+  const hasRect = x1 > x0 && y1 > y0;
+  lastOverlayRect = overlayRect;
+
+  let buffer: ArrayBuffer | null = null;
+  let dirtyW = 0;
+  let dirtyH = 0;
+  if (hasRect) {
+    dirtyW = x1 - x0;
+    dirtyH = y1 - y0;
+    const needed = dirtyW * dirtyH * 4;
+    buffer = acquireBuffer(needed);
+    const dst = new Uint8Array(buffer);
+    // Copy the rect out row by row so the transfer is tight (no full-window payload).
+    for (let row = 0; row < dirtyH; row++) {
+      const srcStart = ((y0 + row) * width + x0) << 2;
+      dst.set(frameBuf.subarray(srcStart, srcStart + (dirtyW << 2)), row * dirtyW * 4);
+    }
+  }
 
   const frame: WorkerFrameMessage = {
     type: 'frame',
@@ -60,15 +110,20 @@ function emitFrameSnapshot(timeOfDay: number, events: SimEvent[]): void {
     originY,
     width,
     height,
+    dirtyX: hasRect ? x0 : 0,
+    dirtyY: hasRect ? y0 : 0,
+    dirtyW,
+    dirtyH,
     tick: physics.tick,
-    activeChunks: chunks.getActiveChunks().length,
+    activeChunks: chunks.getActiveChunkCount(),
     tkCount: physics.tkCount,
     tkX: physics.tkX,
     tkY: physics.tkY,
     tkCompressed: physics.tkCompressed,
     events,
   };
-  ctx.postMessage(frame, [buffer]);
+  if (buffer) ctx.postMessage(frame, [buffer]);
+  else ctx.postMessage(frame);
 }
 
 function processPreloadTurn(sessionId: number): void {

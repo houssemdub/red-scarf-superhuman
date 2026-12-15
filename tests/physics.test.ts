@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { CHUNK_CELLS, getMat, packCell } from '../src/sim/cell.ts';
+import { CHUNK_CELLS, getMat, getTempC, packCell } from '../src/sim/cell.ts';
 import { ChunkManager } from '../src/sim/chunkManager.ts';
-import { Mat } from '../src/sim/materials.ts';
+import { MAT_ELECTRIC, MAT_EMISSIVE, MAT_HEAT_CAPACITY, Mat } from '../src/sim/materials.ts';
 import { PhysicsEngine } from '../src/sim/physicsStep.ts';
 import { Y_SPACE } from '../src/types.ts';
+
+/** Zero-filled chunks decode to -200 C; use ambient air where temperature matters. */
+function createAmbientWorld(centerX = 0, centerY = 0, structuralCollapse = true) {
+  const chunks = new ChunkManager(1, 1, () => new Uint32Array(CHUNK_CELLS).fill(packCell(Mat.AIR, 20)));
+  chunks.updateCenter(centerX, centerY);
+  const engine = new PhysicsEngine(chunks, structuralCollapse);
+  return { chunks, engine };
+}
 
 function createBlankWorld(centerX = 0, centerY = 0, structuralCollapse = true) {
   const chunks = new ChunkManager(1, 1, () => new Uint32Array(CHUNK_CELLS));
@@ -392,5 +400,74 @@ describe('cellular physics engine', () => {
     // Stepping across chunk boundary keeps all 49 chunks populated (no blank holes)
     chunks.updateCenter(128 + 10, 0, undefined, 25);
     expect(chunks.getActiveChunks().length).toBe(49);
+  });
+
+  it('dissolves salt into conductive brine and boils brine back into salt residue', () => {
+    const { chunks, engine } = createAmbientWorld(0, 0);
+
+    // Sealed bedrock basin holding water and a salt pile at the bottom.
+    engine.applyRect(-8, 12, 8, 12, Mat.BEDROCK, true);
+    engine.applyRect(-8, 4, -8, 12, Mat.BEDROCK, true);
+    engine.applyRect(8, 4, 8, 12, Mat.BEDROCK, true);
+    for (let x = -7; x <= 7; x++) {
+      chunks.setCell(x, 11, packCell(Mat.SALT, 20));
+      chunks.setCell(x, 10, packCell(Mat.WATER, 20));
+    }
+
+    for (let t = 0; t < 40; t++) engine.step();
+
+    const brine = countMatInRect(chunks, -7, 5, 7, 11, Mat.BRINE);
+    expect(brine).toBeGreaterThan(0);
+
+    // Brine is electrically conductive, unlike plain water.
+    expect(MAT_ELECTRIC[Mat.BRINE]).toBeGreaterThan(MAT_ELECTRIC[Mat.WATER]);
+
+    // Boiling brine leaves salt residue behind instead of vanishing.
+    for (let x = -7; x <= 7; x++) {
+      chunks.setCell(x, 10, packCell(Mat.BRINE, 140));
+    }
+    for (let t = 0; t < 10; t++) engine.step();
+    expect(countMatInRect(chunks, -7, 5, 7, 11, Mat.SALT)).toBeGreaterThan(0);
+  });
+
+  it('grows lumen crystal where brine meets quartz, and it emits light', () => {
+    expect(MAT_EMISSIVE[Mat.LUMEN_CRYSTAL]).toBeGreaterThan(0.5);
+
+    const { chunks, engine } = createAmbientWorld(0, 0);
+    // Sealed cuvette so the brine cannot flow off the quartz shelf.
+    engine.applyRect(-6, 8, 6, 8, Mat.BEDROCK, true);
+    engine.applyRect(-6, 4, -6, 8, Mat.BEDROCK, true);
+    engine.applyRect(6, 4, 6, 8, Mat.BEDROCK, true);
+    for (let x = -5; x <= 5; x++) {
+      chunks.setCell(x, 7, packCell(Mat.QUARTZ, 20));
+      chunks.setCell(x, 6, packCell(Mat.BRINE, 20));
+    }
+
+    for (let t = 0; t < 200; t++) engine.step();
+
+    expect(countMatInRect(chunks, -6, 4, 6, 8, Mat.LUMEN_CRYSTAL)).toBeGreaterThan(0);
+  });
+
+  it('treats dense rock and metal as heat sinks that resist temperature change', () => {
+    // Volumetric heat capacity is derived from density, so rock outranks water, and
+    // water outranks air. This is what makes obsidian crusts and geothermal pockets persist.
+    expect(MAT_HEAT_CAPACITY[Mat.GRANITE]).toBeGreaterThan(MAT_HEAT_CAPACITY[Mat.WATER]);
+    expect(MAT_HEAT_CAPACITY[Mat.WATER]).toBeGreaterThan(MAT_HEAT_CAPACITY[Mat.AIR]);
+    expect(MAT_HEAT_CAPACITY[Mat.IRON]).toBeGreaterThan(MAT_HEAT_CAPACITY[Mat.GRANITE]);
+
+    // Two identical hot blocks against the same cold sink: the high-capacity one stays hotter.
+    const heatSoak = (block: Mat): number => {
+      const { chunks, engine } = createAmbientWorld(0, 0);
+      engine.applyRect(-10, 8, 10, 8, Mat.BEDROCK, true);
+      for (let y = 4; y < 8; y++) {
+        for (let x = -6; x <= 6; x++) {
+          chunks.setCell(x, y, packCell(block, 400));
+        }
+      }
+      for (let t = 0; t < 20; t++) engine.step();
+      return getTempC(chunks.getCell(0, 6));
+    };
+
+    expect(heatSoak(Mat.IRON)).toBeGreaterThan(heatSoak(Mat.WATER));
   });
 });

@@ -186,6 +186,16 @@ body,
   color: rgba(240, 237, 230, 0.56);
 }
 
+/* Simulation worker failure / stall diagnostic. Zero blur, ink-and-crimson palette. */
+.rs-tele-warning {
+  margin-top: 2px;
+  font-family: var(--rs-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--rs-crimson);
+  text-transform: uppercase;
+}
+
 /* Bottom-left: compact horizontal segmented power bar & active power */
 .rs-hud-bottom-left {
   position: fixed;

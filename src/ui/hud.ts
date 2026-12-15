@@ -32,6 +32,8 @@ export interface HUDState {
   auraActive?: boolean;
   meditating?: boolean;
   zoom?: number;
+  /** Non-null when the simulation worker failed or stalled; shown as a red warning. */
+  warning?: string | null;
 }
 
 export interface HUDCallbacks {
@@ -90,6 +92,8 @@ export class HUD {
   private readonly altEl: HTMLSpanElement;
   private readonly biomeEl: HTMLSpanElement;
   private readonly perfEl: HTMLDivElement;
+  private readonly warningEl: HTMLDivElement;
+  private lastWarning: string | null = null;
 
   // Bottom-left compact horizontal power & evolution bar
   private readonly powerSegments: HTMLSpanElement[] = [];
@@ -218,7 +222,11 @@ export class HUD {
     this.perfEl.className = 'rs-tele-perf';
     this.perfEl.textContent = '60 FPS · 25 CHUNKS';
 
-    this.topLeft.append(teleMain, this.perfEl);
+    this.warningEl = document.createElement('div');
+    this.warningEl.className = 'rs-tele-warning';
+    this.warningEl.style.display = 'none';
+
+    this.topLeft.append(teleMain, this.perfEl, this.warningEl);
 
     // --- BOTTOM-LEFT: COMPACT SEGMENTED POWER BAR + STAGE + ACTIVE POWER ---
     this.bottomLeft = document.createElement('div');

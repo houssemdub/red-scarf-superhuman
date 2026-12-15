@@ -1471,14 +1471,18 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
             }
             // Underground water pools in lower basins of grotto chambers
             if (((wy % 148) + 148) % 148 > aquiferLevel[lx]) {
-              cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 15);
+              // Roughly one pool in sixteen is saline, so brine is findable in the wild.
+              const saline = (hashInt(wx, seed ^ 0x5a17) & 15) === 0;
+              cells[rowOff | lx] = makeCell(saline ? Mat.BRINE : Mat.WATER, wx, wy, 15);
               continue;
             }
           } else if (subBiome === 'crystal_cathedral') {
             // Bold quartz crystal clusters protruding from cave walls/floors/ceilings
             if (caveVal < caveThresh + 0.068) {
               if (ridged2Exceeds(ctx.ore, wx * 0.068, wy * 0.068, 0.65)) {
-                cells[rowOff | lx] = makeCell(Mat.QUARTZ, wx, wy);
+                // One canopy in sixteen is living light crystal instead of quartz.
+                const lumen = (hashInt(wx, seed ^ 0x1c0f) & 15) === 0;
+                cells[rowOff | lx] = makeCell(lumen ? Mat.LUMEN_CRYSTAL : Mat.QUARTZ, wx, wy);
                 continue;
               }
             }

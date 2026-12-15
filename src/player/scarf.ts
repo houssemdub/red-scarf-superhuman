@@ -30,6 +30,8 @@ export interface ScarfUpdateParams {
   stage?: EvolutionStage;
   supersonic?: boolean;
   meditating?: boolean;
+  /** Mach number (speed / MACH_SPEED_THRESHOLD) when the caller already knows it. */
+  mach?: number;
 }
 
 const SUBSTEPS = 3;
@@ -49,6 +51,8 @@ export class VerletScarf {
 
   private readonly baseSegLen: number;
   public currentSegLen: number;
+  /** Exponentially smoothed speed used for tension, so the ribbon never snaps. */
+  private smoothSpeed = 0;
   private time = 0;
   private ribbonTimer = 0;
 
@@ -105,10 +109,24 @@ export class VerletScarf {
     const meditating = Boolean(params.meditating);
 
     const speed = Math.hypot(vx, vy);
+    // Smoothed speed: instantaneous velocity jitters every frame and made the ribbon
+    // snap between taut and slack. Ease toward the measured value instead.
+    this.smoothSpeed += (speed - this.smoothSpeed) * (1 - Math.exp(-safeDt * 9));
+    // Mach number drives tension, damping and stretch continuously. Higher Mach means a
+    // tauter, faster-settling ribbon; the old two-step damping table snapped 0.92 <-> 0.945.
+    const mach = params.mach !== undefined && Number.isFinite(params.mach)
+      ? Math.max(0, params.mach)
+      : this.smoothSpeed / MACH_SPEED_THRESHOLD;
+    const machNorm = clamp(mach, 0, 1.6) / 1.6;
+
     // Scale cleanly from baseSegLen (1.05) up to ~1.35 at supersonic speed
     const maxStretchRatio = 1.35 / 1.05 - 1; // ~0.2857
     const energyStretch = clamp(
-      speed * 0.00045 + stage * 0.036 + chargeLevel * 0.055 + (params.supersonic ? 0.08 : 0),
+      this.smoothSpeed * 0.00045 +
+        machNorm * 0.05 +
+        stage * 0.036 +
+        chargeLevel * 0.055 +
+        (params.supersonic ? 0.08 : 0),
       0,
       maxStretchRatio
     );
@@ -123,7 +141,7 @@ export class VerletScarf {
 
     const subDt = safeDt / SUBSTEPS;
     const subDt2 = subDt * subDt;
-    const damping = speed > 220 ? 0.92 : 0.945;
+    const damping = 0.945 - machNorm * 0.055;
     const maxStepMove = segLen * 2.5;
 
     const gravityScale = getGravityAtY(anchorY);

@@ -53,14 +53,20 @@ export class SimWorkerBridge implements WorldGridView {
   private snapshot: Uint8Array | null = null;
   private stepInFlight = false;
   private preloading = false;
+  private fatalError: string | null = null;
   private readonly eventQueue: SimEvent[] = [];
   private onFrameListener: FrameListener | null = null;
   private onLoadProgressListener: LoadProgressListener | null = null;
 
-  private _originX = 0;
-  private _originY = 0;
-  private _width = 0;
-  private _height = 0;
+  _originX = 0;
+  _originY = 0;
+  _width = 0;
+  _height = 0;
+  /** Window-local rectangle refreshed by the latest frame, for sub-rect GPU uploads. */
+  dirtyX = 0;
+  dirtyY = 0;
+  dirtyW = 0;
+  dirtyH = 0;
 
   tick = 0;
   activeChunks = 0;
@@ -86,6 +92,17 @@ export class SimWorkerBridge implements WorldGridView {
           this.onLoadProgressListener(msg);
         }
       }
+    };
+    // Without these, an uncaught worker exception leaves stepInFlight latched and
+    // freezes physics forever. Clear the latch so the main loop keeps running.
+    this.worker.onerror = (ev: ErrorEvent) => {
+      this.fatalError = ev.message || 'sim worker error';
+      this.stepInFlight = false;
+      this.preloading = false;
+    };
+    this.worker.onmessageerror = () => {
+      this.fatalError = 'sim worker message deserialization failed';
+      this.stepInFlight = false;
     };
   }
 
@@ -115,6 +132,11 @@ export class SimWorkerBridge implements WorldGridView {
 
   isStepInFlight(): boolean {
     return this.stepInFlight;
+  }
+
+  /** Non-null when the worker reported an unrecoverable error and physics is stalled. */
+  getFatalError(): string | null {
+    return this.fatalError;
   }
 
   setFrameListener(listener: FrameListener | null): void {
@@ -335,20 +357,46 @@ export class SimWorkerBridge implements WorldGridView {
   }
 
   private handleFrame(msg: WorkerFrameMessage): void {
-    // Return previous buffer to worker via Transferable to avoid GC churn
-    if (this.snapshot) {
-      const prevBuf = this.snapshot.buffer;
-      if (prevBuf instanceof ArrayBuffer && prevBuf.byteLength > 0) {
-        const retCmd: WorkerCommand = { type: 'return_buffer', buffer: prevBuf };
-        this.worker.postMessage(retCmd, [prevBuf]);
-      }
-    }
+    // The bridge owns a persistent snapshot; the worker sends only the changed rectangle.
+    const sizeChanged =
+      !this.snapshot || this._width !== msg.width || this._height !== msg.height;
 
-    this.snapshot = new Uint8Array(msg.buffer);
+    if (sizeChanged) {
+      this.snapshot = new Uint8Array(msg.width * msg.height * 4);
+    }
     this._originX = msg.originX;
     this._originY = msg.originY;
     this._width = msg.width;
     this._height = msg.height;
+    this.dirtyX = msg.dirtyX;
+    this.dirtyY = msg.dirtyY;
+    this.dirtyW = msg.dirtyW;
+    this.dirtyH = msg.dirtyH;
+
+    if (msg.buffer && msg.dirtyW > 0 && msg.dirtyH > 0 && this.snapshot) {
+      const src = new Uint8Array(msg.buffer);
+      const dst = this.snapshot;
+      const width = msg.width;
+      const rowBytes = msg.dirtyW << 2;
+      for (let row = 0; row < msg.dirtyH; row++) {
+        const dstStart = ((msg.dirtyY + row) * width + msg.dirtyX) << 2;
+        dst.set(src.subarray(row * rowBytes, row * rowBytes + rowBytes), dstStart);
+      }
+      // Hand the transferable back for reuse rather than letting it churn the GC.
+      const buf = msg.buffer;
+      if (buf instanceof ArrayBuffer && buf.byteLength > 0) {
+        this.worker.postMessage({ type: 'return_buffer', buffer: buf } as WorkerCommand, [buf]);
+      }
+    }
+
+    // A window move or resize invalidates the whole mirrored snapshot.
+    if (sizeChanged) {
+      this.dirtyX = 0;
+      this.dirtyY = 0;
+      this.dirtyW = msg.width;
+      this.dirtyH = msg.height;
+    }
+
     this.tick = msg.tick;
     this.activeChunks = msg.activeChunks;
     this.tkCount = msg.tkCount;

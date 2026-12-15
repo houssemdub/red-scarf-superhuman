@@ -4,9 +4,32 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Variant/charge shading corrupted by fluid flow:** the fragment shader decoded the snapshot B channel as `variant = b & 3`, but the packer writes `variant` at bits 6-7. Flow value was shading materials and electrical charge was read from misaligned bits.
+- **Player tunneling at high speed:** collision substeps were capped at 20 with 2.2-cell steps, letting Stage X flight pass through 1-4 cell walls at 30 Hz and on frame spikes. Substeps are now capped at half a cell, with no step limit.
+- **Simulation silently falling behind input:** `simAccum` was decremented before checking whether the worker accepted the tick. Time is now consumed only on an accepted step, with the backlog capped to one tick.
+- **Frozen physics after a worker exception:** no `onerror`/`onmessageerror` handler existed, so `stepInFlight` latched forever. The bridge now un-latches, reports the fault, and treats a 4 s unanswered step as a stall.
+- **RLE expanding high-entropy chunks by 50%:** the session cache now self-tags (RLE or raw) and picks the smaller, capping worst-case chunk cost at 65,537 bytes instead of 98,304.
+
 ### Added
+- **Three composed powers (46 total):** Implosion Singularity, Arc Chain, and Thermal Inversion — each built from existing worker impulses rather than new simulation state.
+- **Thermal mass:** every material has a volumetric heat capacity split conservingly across conduction, so rock and dense metal behave as heat sinks against magma and plasma.
+- **Four-direction light propagation:** bleed now relaxes downward as well as upward, so glowing ceilings light the floor beneath them.
+- **Screen-space refraction:** masked heat haze over thermal sources plus a supersonic Mach ring, gated by a new Graphics setting.
+- **Worker diagnostics in the HUD:** failures and stalls surface as a warning line instead of an invisible freeze.
+
+### Changed
+- **Dirty-rectangle snapshot uploads:** only the changed rectangle reaches the GPU and the transferable payload is tightly packed to it (~74 KB instead of ~7.56 MB per tick).
+- **Chunk sleeping:** quiescent chunks are skipped, giving 2.5-3.3x faster ticks. Any chunk holding dynamic matter always simulates.
+- **Bolted-on materials:** Conductive Brine, Salt Residue and Lumen Crystal are now placed by world generation (saline pools, living-light canopies).
+- Documentation reconciled with the code: powers, materials, radii and test counts.
+
+### Removed
+- Per-tick `events.slice()` and the per-frame `Array.from(chunks.values())` allocation.
+
+### Earlier unreleased work
 - **Expanded Evolution Forms (`VII–X`):** Added Tempest Sovereign (`VII`), Chronos Fracture (`VIII`), Abyssal Nova (`IX`), and Scarlet Zenith (`X`) — bringing total stages to 11.
-- **Expanded Power Roster (`49` total powers):** Added new elemental, kinetic, spatial, and cosmic abilities with impact orbs and expanded HUD/radial wheel support.
+- **Expanded Power Roster (`46` total powers):** Added new elemental, kinetic, spatial, and cosmic abilities with impact orbs and expanded HUD/radial wheel support.
 - **Worldgen & Cabin Spawn:** Expanded procedural world generation and added cabin spawn landmark.
 
 ## [1.0.0] - 2026-12-14

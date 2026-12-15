@@ -1,5 +1,6 @@
 import {
   AMBIENT_TEMP_C,
+  CHUNK_SHIFT,
   MAX_TEMP_C,
   MIN_TEMP_C,
   encodeTempByte,
@@ -24,6 +25,7 @@ import {
   MAT_ELECTRIC,
   MAT_FLAMMABLE,
   MAT_HARDNESS,
+  MAT_HEAT_CAPACITY,
   MAT_MAX_SPAN,
   MAT_STATE,
   MAT_STATE_HIGH,
@@ -293,17 +295,27 @@ export class PhysicsEngine {
     const stamp = this.currentStamp;
     const movedStamp = this.movedStamp;
 
+    // Chunk sleeping: quiescent chunks (and their neighbours) are skipped entirely.
+    // `simTick` must be current before the mask is built so activity stamps line up.
+    // The wake window is wider than the 4-tick collapse cadence, so a chunk that just
+    // changed is always re-evaluated by a collapse pass without scanning the whole grid.
+    this.chunks.simTick = this.tick;
+    const wakeMask = this.chunks.computeWakeMask();
+    const side = this.chunks.getSide();
+
     // Bottom-to-top scan so falling matter settles cleanly without single-tick gaps.
     // Alternating horizontal direction eliminates lateral directional bias.
     for (let ly = sb.y1 - 1; ly >= sb.y0; ly--) {
       const wy = originY + ly;
       const rowBase = ly * width;
+      const chunkRow = (ly >>> CHUNK_SHIFT) * side;
       const leftToRight = ((this.tick + ly) & 1) === 0;
       const startX = leftToRight ? sb.x0 : sb.x1 - 1;
       const endX = leftToRight ? sb.x1 : sb.x0 - 1;
       const stepX = leftToRight ? 1 : -1;
 
       for (let lx = startX; lx !== endX; lx += stepX) {
+        if (wakeMask[chunkRow + (lx >>> CHUNK_SHIFT)] === 0) continue;
         const idx = rowBase + lx;
         if (movedStamp[idx] === stamp) continue;
 
@@ -370,7 +382,9 @@ export class PhysicsEngine {
       }
     }
 
-    return this.events.slice();
+    // Returned by reference: the worker structured-clones it during postMessage
+    // before the next tick clears it. Callers must not retain or mutate the array.
+    return this.events;
   }
 
   private stepHeat(wx: number, wy: number, cell: number, mat: number): number {
@@ -381,9 +395,13 @@ export class PhysicsEngine {
     if (immediate !== -1) return immediate;
 
     const condA = MAT_CONDUCTIVITY[mat];
+    const capA = MAT_HEAT_CAPACITY[mat];
     let changed = false;
 
-    // Symmetric cardinal conduction with 4 neighbors (halved rate since non-air pairs visit twice)
+    // Symmetric cardinal conduction with 4 neighbors.
+    // Heat capacity splits the exchange so total heat is conserved: a high-capacity cell
+    // barely moves while its low-capacity neighbour does, which is what makes rock and
+    // dense metal read as heat sinks. Equal capacities reduce to the plain `rate * diff`.
     for (let i = 0; i < 4; i++) {
       const nx = wx + DX4[i];
       const ny = wy + DY4[i];
@@ -397,11 +415,14 @@ export class PhysicsEngine {
         if (nMat === Mat.AIR && (mat === Mat.ICE || mat === Mat.SNOW)) {
           rate *= 0.12;
         }
-        const delta = diff * rate;
-        temp += delta;
+        const capN = MAT_HEAT_CAPACITY[nMat];
+        const invSum = 1 / (capA + capN);
+        const deltaA = diff * rate * 2 * capN * invSum;
+        const deltaB = diff * rate * 2 * capA * invSum;
+        temp += deltaA;
         changed = true;
         if (nMat !== Mat.AIR) {
-          this.chunks.setCell(nx, ny, setTempC(nCell, nTemp - delta));
+          this.chunks.setCell(nx, ny, setTempC(nCell, nTemp - deltaB));
         }
       }
     }
@@ -1444,6 +1465,63 @@ export class PhysicsEngine {
         }
       }
     }
+  }
+
+  /**
+   * Thermal Inversion Pulse: reflects each cell's temperature about the local mean, so hot
+   * pockets freeze while cold pockets heat. Reuses the existing phase-transition machinery
+   * on the next tick rather than duplicating melt/freeze rules.
+   */
+  applyThermalInversion(
+    x: number,
+    y: number,
+    radius: number,
+    power: number,
+    stage: number
+  ): void {
+    const cx = Math.round(x);
+    const cy = Math.round(y);
+    const r = Math.max(4, Math.round(radius));
+    const r2 = r * r;
+
+    // Local mean temperature seeds the reflection axis.
+    let sum = 0;
+    let count = 0;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > r2) continue;
+        const wx = cx + dx;
+        const wy = cy + dy;
+        if (!this.chunks.isInBounds(wx, wy)) continue;
+        const cell = this.chunks.getCell(wx, wy);
+        if ((cell & 0xff) === Mat.AIR) continue;
+        sum += getTempC(cell);
+        count++;
+      }
+    }
+    if (count === 0) return;
+    const pivot = sum / count;
+
+    // `power` and `stage` scale how completely the gradient is mirrored.
+    const mirror = Math.min(1, 0.55 + power * 0.3 + stage * 0.05);
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > r2) continue;
+        const wx = cx + dx;
+        const wy = cy + dy;
+        if (!this.chunks.isInBounds(wx, wy)) continue;
+        const cell = this.chunks.getCell(wx, wy);
+        if ((cell & 0xff) === Mat.AIR) continue;
+        const falloff = 1 - Math.sqrt(d2) / (r + 1);
+        const temp = getTempC(cell);
+        const inverted = pivot + (pivot - temp) * mirror * (0.45 + 0.55 * falloff);
+        this.chunks.setCell(wx, wy, setTempC(cell, inverted));
+      }
+    }
+
+    this.pushEvent('boil', x, y, 0.4);
   }
 
   applyThermalBrush(x: number, y: number, radius: number, deltaTemp: number): void {
@@ -2636,6 +2714,8 @@ export class PhysicsEngine {
   /**
    * Paints actively gripped telekinesis cells, flying TK/meteor projectiles,
    * and blazing Solar Flare cores onto the packed RGBA8 snapshot buffer.
+   * Returns the window-local rectangle it painted, or null if it painted nothing.
+   * The caller must upload that rectangle (and the previous frame's) or trails smear.
    */
   overlaySnapshot(
     out: Uint8Array,
@@ -2643,7 +2723,18 @@ export class PhysicsEngine {
     originY: number,
     width: number,
     height: number
-  ): void {
+  ): { x: number; y: number; w: number; h: number } | null {
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    const mark = (lx: number, ly: number): void => {
+      if (lx < minX) minX = lx;
+      if (lx > maxX) maxX = lx;
+      if (ly < minY) minY = ly;
+      if (ly > maxY) maxY = ly;
+    };
+
     if (this.tkCount > 0) {
       for (let i = 0; i < this.tkCount; i++) {
         const wx = Math.round(this.tkX + this.tkOx[i]);
@@ -2656,6 +2747,7 @@ export class PhysicsEngine {
         out[o + 1] = encodeTempByte(this.tkTemp[i]);
         out[o + 2] = ((i & 3) << 6) | 3;
         out[o + 3] = Math.max(out[o + 3], this.tkCompressed > 0.2 ? 255 : 210);
+        mark(lx, ly);
       }
     }
 
@@ -2673,6 +2765,7 @@ export class PhysicsEngine {
         out[o + 1] = encodeTempByte(proj.isMeteor ? Math.max(proj.temps[i], 1800) : proj.temps[i]);
         out[o + 2] = ((i & 3) << 6) | 3;
         out[o + 3] = 255;
+        mark(lx, ly);
       }
     }
 
@@ -2698,8 +2791,12 @@ export class PhysicsEngine {
           out[o + 1] = solarTempByte;
           out[o + 2] = (((lx + ly) & 3) << 6) | 3;
           out[o + 3] = 255;
+          mark(lx, ly);
         }
       }
     }
+
+    if (maxX < 0) return null;
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
   }
 }

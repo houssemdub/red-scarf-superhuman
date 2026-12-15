@@ -17,6 +17,9 @@ export type PowerId =
   | 'earth_pillar'
   | 'solar_flare'
   | 'void_rift'
+  | 'implosion'
+  | 'arc_chain'
+  | 'thermal_inversion'
   | 'magma_surge'
   | 'hydro_jet'
   | 'nature_bloom'
@@ -138,6 +141,9 @@ export const POWER_LIST: readonly PowerMeta[] = [
   { id: 'instant_transmission', name: 'Instant Trans.', shortName: 'Shunkan', category: 'temporal', icon: '✌', color: '#8ef0ff', triggerHint: 'CLICK LMB', description: 'Two-finger ki teleport directly to cursor with shockwave.' },
   { id: 'blink_dash', name: 'Blink Dash', shortName: 'Blink', category: 'temporal', icon: '⚡', color: '#ffffff', triggerHint: 'CLICK LMB', description: 'Instant teleport toward cursor with air-implosion snap.' },
   { id: 'phase_tunnel', name: 'Phase Tunneling', shortName: 'Phase', category: 'temporal', icon: '👻', color: '#9cf5ff', triggerHint: 'HOLD LMB', description: 'Phase directly through solid rock without carving it.' },
+  { id: 'implosion', name: 'Implosion Singularity', shortName: 'Implode', category: 'cosmic', icon: '◉', color: '#b96bff', triggerHint: 'HOLD & RELEASE LMB', description: 'Drags matter into a collapsing core, then detonates it outward.' },
+  { id: 'arc_chain', name: 'Arc Chain', shortName: 'Chain', category: 'elemental', icon: '⚡', color: '#7df9ff', triggerHint: 'HOLD LMB', description: 'Lightning that leaps between conductors, chaining through metal and water.' },
+  { id: 'thermal_inversion', name: 'Thermal Inversion', shortName: 'Invert', category: 'temporal', icon: '⇅', color: '#9be7ff', triggerHint: 'HOLD LMB', description: 'Inverts local heat: magma freezes while ice and water flash-boil.' },
 ];
 
 export interface EvolutionStageMeta {
@@ -214,6 +220,8 @@ export interface GameSettings {
     screenShake: number; // 0..1
     bloom: boolean;
     afterimages: boolean;
+    /** Heat-haze and Mach shockwave screen-space distortion. Off = crisp 1:1 pixels. */
+    refraction: boolean;
     hudOpacity: number; // 0.2..1
   };
   simulation: {
@@ -323,6 +331,7 @@ export function createDefaultSettings(): GameSettings {
       screenShake: 0.85,
       bloom: true,
       afterimages: true,
+      refraction: true,
       hudOpacity: 0.9,
     },
     simulation: {
@@ -372,7 +381,8 @@ export type WorkerCommand =
   | { type: 'lightning_bolt'; x0: number; y0: number; x1: number; y1: number; power: number; stage: EvolutionStage }
   | { type: 'earth_pillar'; x: number; y: number; width: number; height: number; power: number; stage: EvolutionStage }
   | { type: 'solar_flare'; x: number; y: number; vx: number; vy: number; radius: number; power: number; stage: EvolutionStage }
-  | { type: 'void_rift'; x: number; y: number; radius: number; power: number; stage: EvolutionStage };
+  | { type: 'void_rift'; x: number; y: number; radius: number; power: number; stage: EvolutionStage }
+  | { type: 'thermal_inversion'; x: number; y: number; radius: number; power: number; stage: EvolutionStage };
 
 export interface SimEvent {
   kind: 'explosion' | 'splash' | 'shatter' | 'boil' | 'lightning';
@@ -383,11 +393,20 @@ export interface SimEvent {
 
 export interface WorkerFrameMessage {
   type: 'frame';
-  buffer: ArrayBuffer;
+  /**
+   * Tightly packed RGBA8 pixels for the dirty rectangle only, or null when nothing
+   * changed this tick. The main thread blits it into its persistent snapshot.
+   */
+  buffer: ArrayBuffer | null;
   originX: number; // world cell X of snapshot top-left
   originY: number; // world cell Y of snapshot top-left
   width: number;   // 384 (3x3) or 640 (5x5)
   height: number;
+  /** Sub-rectangle of the snapshot refreshed by `buffer`; the rest is unchanged. */
+  dirtyX: number;
+  dirtyY: number;
+  dirtyW: number;
+  dirtyH: number;
   tick: number;
   activeChunks: number;
   tkCount: number;
