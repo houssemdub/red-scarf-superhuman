@@ -33,36 +33,10 @@ export type PowerId =
   | 'solar_flare_blind'
   | 'frieza_supernova';
 
-export type PowerCategoryId =
-  | 'elemental'
-  | 'force'
-  | 'cosmic'
-  | 'alchemical'
-  | 'utility'
-  | 'temporal';
-
-export interface PowerCategoryMeta {
-  id: PowerCategoryId;
-  label: string;
-  color: string;
-  fill: string;
-  hotkey: string;
-}
-
-export const POWER_CATEGORIES: readonly PowerCategoryMeta[] = [
-  { id: 'elemental', label: 'ELEMENTAL', color: '#4e9cff', fill: '#14233b', hotkey: '1' },
-  { id: 'force', label: 'FORCE', color: '#ff8c2b', fill: '#331d0c', hotkey: '2' },
-  { id: 'cosmic', label: 'COSMIC', color: '#e848b5', fill: '#321229', hotkey: '3' },
-  { id: 'alchemical', label: 'ALCHEMICAL', color: '#45d66b', fill: '#102b18', hotkey: '4' },
-  { id: 'utility', label: 'UTILITY', color: '#36d1dc', fill: '#0e292e', hotkey: '5' },
-  { id: 'temporal', label: 'TEMPORAL', color: '#9b5cff', fill: '#211438', hotkey: '6' },
-];
-
 export interface PowerMeta {
   id: PowerId;
   name: string;
   shortName: string;
-  category: PowerCategoryId;
   icon: string;
   color: string;
   triggerHint: string;
@@ -71,45 +45,45 @@ export interface PowerMeta {
 
 export const POWER_LIST: readonly PowerMeta[] = [
   // 1. ELEMENTAL
-  { id: 'heat_vision', name: 'Heat Vision', shortName: 'Heat', category: 'elemental', icon: '🔥', color: '#ff3b2f', triggerHint: 'HOLD LMB', description: 'Dual eye thermal beams that warm, melt, or vaporize.' },
-  { id: 'cryo_breath', name: 'Cryo Breath', shortName: 'Cryo', category: 'elemental', icon: '❄', color: '#8ae8ff', triggerHint: 'HOLD LMB', description: 'Sub-zero freeze cone: ice bridges, obsidian, snow.' },
-  { id: 'hydro_jet', name: 'Hydro Jet', shortName: 'Hydro', category: 'elemental', icon: '💧', color: '#2ea8ff', triggerHint: 'HOLD LMB', description: 'Projects a high-velocity water jet to carve dirt & douse fires.' },
-  { id: 'lightning_strike', name: 'Sky Lightning', shortName: 'Bolt', category: 'elemental', icon: '⚡', color: '#63f5ff', triggerHint: 'CLICK / HOLD LMB', description: 'Calls down branching lightning bolts electrifying water & metal.' },
-  { id: 'solar_flare', name: 'Solar Supernova', shortName: 'Solar', category: 'elemental', icon: '☀', color: '#ff8a1f', triggerHint: 'HOLD & RELEASE LMB', description: 'Hurls a blazing miniature sun that melts rock & erupts on impact.' },
-  { id: 'ki_blast_barrage', name: 'Ki Blast Barrage', shortName: 'Barrage', category: 'elemental', icon: '✨', color: '#ffae33', triggerHint: 'HOLD LMB', description: 'Rapid-fire volley of explosive golden ki blasts.' },
+  { id: 'heat_vision', name: 'Heat Vision', shortName: 'Heat', icon: '🔥', color: '#ff3b2f', triggerHint: 'HOLD LMB', description: 'Dual eye thermal beams that warm, melt, or vaporize.' },
+  { id: 'cryo_breath', name: 'Cryo Breath', shortName: 'Cryo', icon: '❄', color: '#8ae8ff', triggerHint: 'HOLD LMB', description: 'Sub-zero freeze cone: ice bridges, obsidian, snow.' },
+  { id: 'hydro_jet', name: 'Hydro Jet', shortName: 'Hydro', icon: '💧', color: '#2ea8ff', triggerHint: 'HOLD LMB', description: 'Projects a high-velocity water jet to carve dirt & douse fires.' },
+  { id: 'lightning_strike', name: 'Sky Lightning', shortName: 'Bolt', icon: '⚡', color: '#63f5ff', triggerHint: 'CLICK / HOLD LMB', description: 'Calls down branching lightning bolts electrifying water & metal.' },
+  { id: 'solar_flare', name: 'Solar Supernova', shortName: 'Solar', icon: '☀', color: '#ff8a1f', triggerHint: 'HOLD & RELEASE LMB', description: 'Hurls a blazing miniature sun that melts rock & erupts on impact.' },
+  { id: 'ki_blast_barrage', name: 'Ki Blast Barrage', shortName: 'Barrage', icon: '✨', color: '#ffae33', triggerHint: 'HOLD LMB', description: 'Rapid-fire volley of explosive golden ki blasts.' },
 
   // 2. FORCE
-  { id: 'energy_beam', name: 'Kamehameha Wave', shortName: 'Beam', category: 'force', icon: '☄', color: '#3bc8ff', triggerHint: 'HOLD & RELEASE LMB', description: 'Charge ki between both hands, release a colossal wave.' },
-  { id: 'telekinesis', name: 'Telekinesis', shortName: 'TK', category: 'force', icon: '🔮', color: '#b47aff', triggerHint: 'HOLD LMB/RMB + E', description: 'Grip & hurl cells. Hold E to compress into a Meteor Core.' },
-  { id: 'shockwave', name: 'Sonic Shockwave', shortName: 'Clap', category: 'force', icon: '💢', color: '#ffd966', triggerHint: 'CLICK LMB / A', description: 'Radial pressure pulse that parts seas and shatters glass.' },
-  { id: 'magneto_pulse', name: 'Magneto Pulse', shortName: 'Magnet', category: 'force', icon: '🧲', color: '#70a1ff', triggerHint: 'HOLD LMB', description: 'Pulls metallic matter and sparks into a crackling vortex.' },
-  { id: 'gravity_well', name: 'Gravity Well', shortName: 'Gravity', category: 'force', icon: '🌀', color: '#7e5cff', triggerHint: 'HOLD LMB', description: 'Localized orbital singularity pulling loose matter.' },
+  { id: 'energy_beam', name: 'Kamehameha Wave', shortName: 'Beam', icon: '☄', color: '#3bc8ff', triggerHint: 'HOLD & RELEASE LMB', description: 'Charge ki between both hands, release a colossal wave.' },
+  { id: 'telekinesis', name: 'Telekinesis', shortName: 'TK', icon: '🔮', color: '#b47aff', triggerHint: 'HOLD LMB/RMB + E', description: 'Grip & hurl cells. Hold E to compress into a Meteor Core.' },
+  { id: 'shockwave', name: 'Sonic Shockwave', shortName: 'Clap', icon: '💢', color: '#ffd966', triggerHint: 'CLICK LMB / A', description: 'Radial pressure pulse that parts seas and shatters glass.' },
+  { id: 'magneto_pulse', name: 'Magneto Pulse', shortName: 'Magnet', icon: '🧲', color: '#70a1ff', triggerHint: 'HOLD LMB', description: 'Pulls metallic matter and sparks into a crackling vortex.' },
+  { id: 'gravity_well', name: 'Gravity Well', shortName: 'Gravity', icon: '🌀', color: '#7e5cff', triggerHint: 'HOLD LMB', description: 'Localized orbital singularity pulling loose matter.' },
 
   // 3. COSMIC
-  { id: 'frieza_supernova', name: 'Death Supernova', shortName: 'Frieza', category: 'cosmic', icon: '🌋', color: '#ff4518', triggerHint: 'HOLD & RELEASE LMB', description: 'Frieza Death Ball: scales wildly with power level & transformation.' },
-  { id: 'hakai', name: 'Hakai (Destruction)', shortName: 'Hakai', category: 'cosmic', icon: '💀', color: '#9b30ff', triggerHint: 'HOLD LMB', description: 'God of Destruction erasure: annihilates any matter to nothing.' },
-  { id: 'spirit_bomb', name: 'Spirit Bomb', shortName: 'Genki', category: 'cosmic', icon: '🌐', color: '#6de8ff', triggerHint: 'HOLD & RELEASE LMB', description: 'Gather world energy overhead into a colossal sky-blue sphere.' },
-  { id: 'void_rift', name: 'Void Annihilation', shortName: 'Void', category: 'cosmic', icon: '🕳', color: '#c76bff', triggerHint: 'HOLD LMB', description: 'Disintegrates even obsidian & bedrock cleanly into space dust.' },
-  { id: 'meteor_call', name: 'Meteor Call', shortName: 'Meteor', category: 'cosmic', icon: '☄', color: '#ff6f3c', triggerHint: 'CLICK / HOLD LMB', description: 'Summons blazing asteroid meteors streaking from the upper sky.' },
-  { id: 'orbital_laser', name: 'Orbital Laser', shortName: 'Orbital', category: 'cosmic', icon: '🛰', color: '#ff2b55', triggerHint: 'HOLD LMB', description: 'Calls down a vertical heat beam from space to bore deep shafts.' },
-  { id: 'plasma_arc', name: 'Plasma Arc', shortName: 'Plasma', category: 'cosmic', icon: '✨', color: '#45f7ff', triggerHint: 'HOLD LMB', description: 'Sustained superheated plasma arc chaining lightning & fire.' },
-  { id: 'portal_gate', name: 'Portal Gate', shortName: 'Portal', category: 'cosmic', icon: '⭕', color: '#38e8ff', triggerHint: 'LMB / RMB', description: 'Places linked Blue (LMB) & Red (RMB) teleportation portals.' },
+  { id: 'frieza_supernova', name: 'Death Supernova', shortName: 'Frieza', icon: '🌋', color: '#ff4518', triggerHint: 'HOLD & RELEASE LMB', description: 'Frieza Death Ball: scales wildly with power level & transformation.' },
+  { id: 'hakai', name: 'Hakai (Destruction)', shortName: 'Hakai', icon: '💀', color: '#9b30ff', triggerHint: 'HOLD LMB', description: 'God of Destruction erasure: annihilates any matter to nothing.' },
+  { id: 'spirit_bomb', name: 'Spirit Bomb', shortName: 'Genki', icon: '🌐', color: '#6de8ff', triggerHint: 'HOLD & RELEASE LMB', description: 'Gather world energy overhead into a colossal sky-blue sphere.' },
+  { id: 'void_rift', name: 'Void Annihilation', shortName: 'Void', icon: '🕳', color: '#c76bff', triggerHint: 'HOLD LMB', description: 'Disintegrates even obsidian & bedrock cleanly into space dust.' },
+  { id: 'meteor_call', name: 'Meteor Call', shortName: 'Meteor', icon: '☄', color: '#ff6f3c', triggerHint: 'CLICK / HOLD LMB', description: 'Summons blazing asteroid meteors streaking from the upper sky.' },
+  { id: 'orbital_laser', name: 'Orbital Laser', shortName: 'Orbital', icon: '🛰', color: '#ff2b55', triggerHint: 'HOLD LMB', description: 'Calls down a vertical heat beam from space to bore deep shafts.' },
+  { id: 'plasma_arc', name: 'Plasma Arc', shortName: 'Plasma', icon: '✨', color: '#45f7ff', triggerHint: 'HOLD LMB', description: 'Sustained superheated plasma arc chaining lightning & fire.' },
+  { id: 'portal_gate', name: 'Portal Gate', shortName: 'Portal', icon: '⭕', color: '#38e8ff', triggerHint: 'LMB / RMB', description: 'Places linked Blue (LMB) & Red (RMB) teleportation portals.' },
 
   // 4. ALCHEMICAL
-  { id: 'magma_surge', name: 'Magma Surge', shortName: 'Magma', category: 'alchemical', icon: '🌋', color: '#ff5e1a', triggerHint: 'HOLD LMB', description: 'Fires a pressurized stream of molten magma that melts rock.' },
+  { id: 'magma_surge', name: 'Magma Surge', shortName: 'Magma', icon: '🌋', color: '#ff5e1a', triggerHint: 'HOLD LMB', description: 'Fires a pressurized stream of molten magma that melts rock.' },
 
   // 5. UTILITY
-  { id: 'solar_flare_blind', name: 'Taiyōken Flash', shortName: 'Taiyoken', category: 'utility', icon: '🔆', color: '#fffbe0', triggerHint: 'CLICK LMB', description: 'Blinding radial solar flash that disperses smoke, clouds & gases.' },
-  { id: 'super_breath', name: 'Super Breath', shortName: 'Gust', category: 'utility', icon: '💨', color: '#dff5ff', triggerHint: 'HOLD LMB', description: 'Zero-heat hurricane wind stream that parts water & sand.' },
-  { id: 'flight', name: 'Supersonic Focus', shortName: 'Mach', category: 'utility', icon: '🚀', color: '#e62e35', triggerHint: 'HOLD LMB / SHIFT', description: 'Boosts aerodynamic wake & Mach-cone flight burst.' },
-  { id: 'protective_aura', name: 'Protective Aura', shortName: 'Aura', category: 'utility', icon: '🛡', color: '#ffae33', triggerHint: 'CLICK LMB / F', description: 'Toggle repulsive forcefield: dry ocean pockets & earth boring.' },
+  { id: 'solar_flare_blind', name: 'Taiyōken Flash', shortName: 'Taiyoken', icon: '🔆', color: '#fffbe0', triggerHint: 'CLICK LMB', description: 'Blinding radial solar flash that disperses smoke, clouds & gases.' },
+  { id: 'super_breath', name: 'Super Breath', shortName: 'Gust', icon: '💨', color: '#dff5ff', triggerHint: 'HOLD LMB', description: 'Zero-heat hurricane wind stream that parts water & sand.' },
+  { id: 'flight', name: 'Supersonic Focus', shortName: 'Mach', icon: '🚀', color: '#e62e35', triggerHint: 'HOLD LMB / SHIFT', description: 'Boosts aerodynamic wake & Mach-cone flight burst.' },
+  { id: 'protective_aura', name: 'Protective Aura', shortName: 'Aura', icon: '🛡', color: '#ffae33', triggerHint: 'CLICK LMB / F', description: 'Toggle repulsive forcefield: dry ocean pockets & earth boring.' },
 
   // 6. TEMPORAL
-  { id: 'instant_transmission', name: 'Instant Trans.', shortName: 'Shunkan', category: 'temporal', icon: '✌', color: '#8ef0ff', triggerHint: 'CLICK LMB', description: 'Two-finger ki teleport directly to cursor with shockwave.' },
-  { id: 'blink_dash', name: 'Blink Dash', shortName: 'Blink', category: 'temporal', icon: '⚡', color: '#ffffff', triggerHint: 'CLICK LMB', description: 'Instant teleport toward cursor with air-implosion snap.' },
-  { id: 'phase_tunnel', name: 'Phase Tunneling', shortName: 'Phase', category: 'temporal', icon: '👻', color: '#9cf5ff', triggerHint: 'HOLD LMB', description: 'Phase directly through solid rock without carving it.' },
-  { id: 'implosion', name: 'Implosion Singularity', shortName: 'Implode', category: 'cosmic', icon: '◉', color: '#b96bff', triggerHint: 'HOLD & RELEASE LMB', description: 'Drags matter into a collapsing core, then detonates it outward.' },
-  { id: 'arc_chain', name: 'Arc Chain', shortName: 'Chain', category: 'elemental', icon: '⚡', color: '#7df9ff', triggerHint: 'HOLD LMB', description: 'Lightning that leaps between conductors, chaining through metal and water.' },
+  { id: 'instant_transmission', name: 'Instant Trans.', shortName: 'Shunkan', icon: '✌', color: '#8ef0ff', triggerHint: 'CLICK LMB', description: 'Two-finger ki teleport directly to cursor with shockwave.' },
+  { id: 'blink_dash', name: 'Blink Dash', shortName: 'Blink', icon: '⚡', color: '#ffffff', triggerHint: 'CLICK LMB', description: 'Instant teleport toward cursor with air-implosion snap.' },
+  { id: 'phase_tunnel', name: 'Phase Tunneling', shortName: 'Phase', icon: '👻', color: '#9cf5ff', triggerHint: 'HOLD LMB', description: 'Phase directly through solid rock without carving it.' },
+  { id: 'implosion', name: 'Implosion Singularity', shortName: 'Implode', icon: '◉', color: '#b96bff', triggerHint: 'HOLD & RELEASE LMB', description: 'Drags matter into a collapsing core, then detonates it outward.' },
+  { id: 'arc_chain', name: 'Arc Chain', shortName: 'Chain', icon: '⚡', color: '#7df9ff', triggerHint: 'HOLD LMB', description: 'Lightning that leaps between conductors, chaining through metal and water.' },
 ];
 
 export interface EvolutionStageMeta {

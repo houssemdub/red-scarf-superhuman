@@ -2,7 +2,6 @@ import { MAT_NAME, MAT_STATE, MATERIAL_DEFS, StateKind } from '../sim/materials.
 import {
   BIOME_LABELS,
   EVOLUTION_STAGES,
-  POWER_CATEGORIES,
   POWER_LIST,
   Y_SEA_LEVEL,
   Y_SPACE,
@@ -10,7 +9,6 @@ import {
   type CellInspectInfo,
   type EvolutionStage,
   type KeyBindings,
-  type PowerCategoryId,
   type PowerId,
 } from '../types.ts';
 
@@ -120,7 +118,6 @@ export class HUD {
   private readonly wheelOverlay: HTMLDivElement;
   private readonly wheelSlices: SVGPathElement[] = [];
   private readonly wheelRimArcs: SVGPathElement[] = [];
-  private readonly wheelCatSlices: Map<PowerCategoryId, SVGPathElement> = new Map();
   private readonly wheelLabels: HTMLDivElement[] = [];
   private readonly wheelHubIcon: HTMLDivElement;
   private readonly wheelHubTitle: HTMLDivElement;
@@ -388,56 +385,15 @@ export class HUD {
       ].join(' ');
     };
 
-    // Inner Category Ring (r = 114..190)
-    const catInR = 114;
-    const catOutR = 190;
-    const catById = new Map(POWER_CATEGORIES.map((c) => [c.id, c]));
-
-    for (const cat of POWER_CATEGORIES) {
-      const firstIdx = POWER_LIST.findIndex((p) => p.category === cat.id);
-      let lastIdx = firstIdx;
-      while (lastIdx + 1 < sliceCount && POWER_LIST[lastIdx + 1].category === cat.id) {
-        lastIdx++;
-      }
-      if (firstIdx < 0) continue;
-
-      const ca0 = -Math.PI * 0.5 + firstIdx * step - step * 0.5 + 0.016;
-      const ca1 = -Math.PI * 0.5 + (lastIdx + 1) * step - step * 0.5 - 0.016;
-
-      const catPath = document.createElementNS(svgNS, 'path');
-      catPath.setAttribute('d', makeArcPath(catInR, catOutR, ca0, ca1));
-      catPath.classList.add('rs-wheel-cat-slice');
-      catPath.style.setProperty('--cat-color', cat.color);
-      catPath.style.setProperty('--cat-fill', cat.fill);
-      catPath.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        this.hoveredIndex = firstIdx;
-        this.syncWheelVisuals();
-      });
-      wheelSvg.append(catPath);
-      this.wheelCatSlices.set(cat.id, catPath);
-
-      const midA = (ca0 + ca1) * 0.5;
-      const midR = (catInR + catOutR) * 0.5;
-      const catLbl = document.createElement('div');
-      catLbl.className = 'rs-wheel-cat-label';
-      catLbl.style.left = `${((wheelHalf + Math.cos(midA) * midR) / wheelSize) * 100}%`;
-      catLbl.style.top = `${((wheelHalf + Math.sin(midA) * midR) / wheelSize) * 100}%`;
-      catLbl.innerHTML = `<span class="rs-wheel-cat-name">${cat.label}</span><span class="rs-wheel-cat-key">[${cat.hotkey}]</span>`;
-      wheelContainer.append(catLbl);
-    }
-
-    // Outer Power Ring (r = 196..334) + Colored Outer Rim Arc (r = 334..344)
-    const innerR = 196;
+    // Power Ring (r = 120..334) + Colored Outer Rim Arc (r = 334..344)
+    const innerR = 120;
     const outerR = 334;
     const rimOuterR = 344;
     const gapRad = 0.008;
 
     for (let i = 0; i < sliceCount; i++) {
       const power = POWER_LIST[i];
-      const cat = catById.get(power.category);
-      const catColor = cat?.color ?? power.color;
+      const catColor = power.color;
       const a0 = -Math.PI * 0.5 + i * step - step * 0.5 + gapRad;
       const a1 = -Math.PI * 0.5 + (i + 1) * step - step * 0.5 - gapRad;
 
@@ -773,7 +729,6 @@ export class HUD {
 
   private syncWheelVisuals(): void {
     const focusMeta = POWER_LIST[this.hoveredIndex] ?? POWER_LIST[0];
-    const focusCat = POWER_CATEGORIES.find((c) => c.id === focusMeta.category);
 
     for (let i = 0; i < POWER_LIST.length; i++) {
       const p = POWER_LIST[i];
@@ -786,16 +741,11 @@ export class HUD {
       this.wheelLabels[i].classList.toggle('is-active', isActive);
     }
 
-    for (const [catId, el] of this.wheelCatSlices) {
-      el.classList.toggle('is-hovered', catId === focusMeta.category);
-    }
-
     this.wheelHubIcon.textContent = focusMeta.icon;
     this.wheelHubTitle.textContent = focusMeta.name.toUpperCase();
     this.wheelHubTrigger.textContent = `[${focusMeta.triggerHint}]`;
     this.wheelHubDesc.textContent = focusMeta.description;
-    this.wheelHubCat.textContent = `◆ ${focusCat?.label ?? focusMeta.category.toUpperCase()} ◆`;
-    this.wheelHubCat.style.color = focusCat?.color ?? focusMeta.color;
+    this.wheelHubCat.textContent = '';
   }
 
   public dispose(): void {

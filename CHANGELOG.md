@@ -4,6 +4,7 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 
 ## [Unreleased]
 
+- **Removed Power Categories:** Simplified the `Tab` Radial Wheel to a single-ring 29-power selector without category rings or labels.
 - **Streamlined Power Roster (29 total):** Removed 17 powers (`ultra_instinct`, `time_stasis`, `thermal_inversion`, `final_flash`, `special_beam`, `black_kamehameha`, `galick_gun`, `dragon_fist`, `destructo_disc`, `seismic_slam`, `stardust_breaker`, `evil_containment`, `matter_transmute`, `acid_beam`, `nature_bloom`, `earth_pillar`, `sandstorm`) and always start with a random world seed.
 
 ### Fixed
