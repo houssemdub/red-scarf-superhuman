@@ -6,7 +6,7 @@
 [![Deploy Status](https://img.shields.io/github/actions/workflow/status/houssemdub/red-scarf-superhuman/deploy.yml?branch=main&style=for-the-badge&label=Deploy)](https://github.com/houssemdub/red-scarf-superhuman/actions)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](./tsconfig.json)
 [![WebGL2](https://img.shields.io/badge/WebGL2-60_FPS-990000?style=for-the-badge&logo=webgl&logoColor=white)](./src/render/webglRenderer.ts)
-[![Tests](https://img.shields.io/badge/Tests-101_Passing-366832?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
+[![Tests](https://img.shields.io/badge/Tests-102_Passing-366832?style=for-the-badge&logo=vitest&logoColor=white)](./tests)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-1f2430?style=for-the-badge)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-b83218?style=for-the-badge)](./LICENSE)
 
@@ -66,7 +66,7 @@
 ```bash
 npm install
 npm run dev       # Local dev server (http://localhost:5173)
-npm test          # Run Vitest unit & physics suite (101 tests)
+npm test          # Run Vitest unit & physics suite (102 tests)
 npm run build     # Typecheck + production static bundle in ./dist
 npm run preview   # Preview ./dist locally
 ```

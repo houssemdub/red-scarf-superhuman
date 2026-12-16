@@ -350,6 +350,66 @@ describe('World Generator (worldGen)', () => {
       }
     }
   });
+
+  it('fills alpine glacier tarns only inside real bowls with a flat surface below both rims', () => {
+    // Invariant for every alpine column: if ice/water sits above the surface, the surface
+    // must be a bowl floor — higher rims on BOTH sides within 40 cells — and the water
+    // surface must be flat at max(rims, floor - 20) with no ice/water stacked above it.
+    let tarnColumns = 0;
+    let dryColumns = 0;
+    const SEEDS = [SEED, 42, 987654, 1337, 356874];
+    for (const s of SEEDS) {
+      for (let wx = -4200; wx <= 4200; wx += 29) {
+        const sy = getSurfaceY(s, wx);
+        if (sy > -8 || sy < -140) continue;
+        if (getBiomeAt(s, wx, sy - 3) !== 'alpine_glacier') continue;
+
+        const grid = buildGridView(
+          s,
+          Math.floor(wx / CHUNK_SIZE),
+          Math.floor((sy - CHUNK_SIZE) / CHUNK_SIZE),
+          1,
+          2
+        );
+
+        // Find the topmost ice/water cell above the column's floor (max basin depth is 20).
+        let waterTop: number | null = null;
+        for (let wy = sy - 21; wy <= sy - 1; wy++) {
+          const m = grid.getMat(wx, wy);
+          if (m === Mat.ICE || m === Mat.WATER) {
+            waterTop = wy;
+            break;
+          }
+        }
+
+        if (waterTop === null) {
+          dryColumns++;
+          continue;
+        }
+        tarnColumns++;
+
+        // Nothing may float above the water surface (no rectangular sheet at a fixed Y)
+        const above = grid.getMat(wx, waterTop - 1);
+        expect(above === Mat.ICE || above === Mat.WATER).toBe(false);
+
+        // Rims on both sides must rise to at least the water surface
+        let leftMin = 1e9;
+        let rightMin = 1e9;
+        for (let d = 1; d <= 40; d++) {
+          leftMin = Math.min(leftMin, getSurfaceY(s, wx + d));
+          rightMin = Math.min(rightMin, getSurfaceY(s, wx - d));
+        }
+        expect(leftMin).toBeLessThanOrEqual(waterTop);
+        expect(rightMin).toBeLessThanOrEqual(waterTop);
+
+        // Surface is flat: level = max(left rim, right rim), capped to 20 deep
+        const level = Math.max(leftMin, rightMin);
+        expect(waterTop).toBe(Math.max(level, sy - 20));
+      }
+    }
+    expect(tarnColumns).toBeGreaterThan(0);
+    expect(dryColumns).toBeGreaterThan(tarnColumns);
+  });
 });
 
 describe('Peaceful Ecosystem Manager (ecosystem)', () => {

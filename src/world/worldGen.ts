@@ -1134,6 +1134,83 @@ function stampSpawnCampsite(
   stampCell(cells, x0, y0, 70, campY - 1, Mat.WILDFLOWER, 20);
 }
 
+// Alpine glacier tarns: frozen, partially-melted lakes that only form inside real bowls.
+// The water surface is the classic "trapping rain water" level — the lower of the highest
+// terrain to the left/right within GLACIER_REACH — so it is flat across a basin, always
+// contained by visible rims, and a pure function of world-space surface heights (seam-safe).
+const GLACIER_REACH = 40;
+const GLACIER_MIN_DEPTH = 4;
+const GLACIER_MAX_DEPTH = 20;
+const GLACIER_ICE_CAP = 5;
+
+function computeGlacierBasinTops(
+  ctx: SeedContext,
+  x0: number,
+  surfYs: Int32Array,
+  surfBiomes: SurfaceBiome[]
+): Int32Array | null {
+  let anyAlpineBasinCandidate = false;
+  for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+    if (surfBiomes[lx] === 'alpine_glacier' && surfYs[lx] <= -8 && surfYs[lx] >= -140) {
+      anyAlpineBasinCandidate = true;
+      break;
+    }
+  }
+  if (!anyAlpineBasinCandidate) return null;
+
+  const span = CHUNK_SIZE + GLACIER_REACH * 2;
+  const heights = new Int32Array(span);
+  const isAlpine = new Uint8Array(span);
+  for (let i = 0; i < span; i++) {
+    const lx = i - GLACIER_REACH;
+    if (lx >= 0 && lx < CHUNK_SIZE) {
+      heights[i] = surfYs[lx];
+      isAlpine[i] = surfBiomes[lx] === 'alpine_glacier' ? 1 : 0;
+    } else {
+      const wx = x0 + lx;
+      const w = computeSurfaceWeights(ctx, wx);
+      heights[i] = computeSurfaceYFromContext(ctx, wx, w);
+      isAlpine[i] = w.dominant === 'alpine_glacier' ? 1 : 0;
+    }
+  }
+
+  // Sliding minimum over each reach (bounded by GLACIER_REACH) so basin detection stays cheap.
+  // A smaller Y is higher terrain, so the minimum height is the enclosing rim elevation.
+  const leftMin = new Int32Array(span);
+  const rightMin = new Int32Array(span);
+  for (let i = 0; i < span; i++) {
+    let m = heights[i];
+    const from = Math.max(0, i - GLACIER_REACH);
+    for (let j = from; j < i; j++) {
+      if (heights[j] < m) m = heights[j];
+    }
+    leftMin[i] = m;
+  }
+  for (let i = span - 1; i >= 0; i--) {
+    let m = heights[i];
+    const to = Math.min(span - 1, i + GLACIER_REACH);
+    for (let j = to; j > i; j--) {
+      if (heights[j] < m) m = heights[j];
+    }
+    rightMin[i] = m;
+  }
+
+  const tops = new Int32Array(CHUNK_SIZE);
+  for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+    const i = lx + GLACIER_REACH;
+    const sy = surfYs[lx];
+    tops[lx] = sy; // top == sy means "no water": water fills wy in [top, sy)
+    if (!isAlpine[i] || sy > -8 || sy < -140) continue;
+    if (leftMin[i] >= sy || rightMin[i] >= sy) continue; // needs a higher rim on both sides
+    let top = Math.max(leftMin[i], rightMin[i]);
+    const depth = sy - top;
+    if (depth < GLACIER_MIN_DEPTH) continue;
+    if (depth > GLACIER_MAX_DEPTH) top = sy - GLACIER_MAX_DEPTH;
+    tops[lx] = top;
+  }
+  return tops;
+}
+
 export function generateChunk(seed: number, cx: number, cy: number): Uint32Array {
   const ctx = getSeedContext(seed);
   const cells = new Uint32Array(CHUNK_CELLS);
@@ -1296,6 +1373,10 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
     if (sy > maxSurfY) maxSurfY = sy;
   }
 
+  // Precompute alpine glacier tarn water surfaces (per column; equals surfY where there is no tarn).
+  const glacierTops =
+    y1 >= -150 && y0 <= -8 ? computeGlacierBasinTops(ctx, x0, surfYs, surfBiomes) : null;
+
   // Precompute the undulating shoreline of the bottom molten sea once per column.
   const lavaTops = y1 >= Y_LAVA_SEA ? new Int32Array(CHUNK_SIZE) : null;
   if (lavaTops) {
@@ -1369,9 +1450,9 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
           cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 22);
           continue;
         }
-        // Alpine glacier frozen basins on mid-altitude bowls
-        if (biome === 'alpine_glacier' && sy > -42 && wy >= -42) {
-          const isIceCap = wy < -37;
+        // Alpine glacier frozen tarns inside bowls (flat water surface, ice cap on top)
+        if (biome === 'alpine_glacier' && glacierTops !== null && wy >= glacierTops[lx]) {
+          const isIceCap = wy < glacierTops[lx] + GLACIER_ICE_CAP;
           cells[rowOff | lx] = makeCell(isIceCap ? Mat.ICE : Mat.WATER, wx, wy, isIceCap ? -14 : 4);
           continue;
         }

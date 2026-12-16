@@ -623,7 +623,8 @@ function bootstrap(): void {
       settings.graphics.zoom = Math.max(1, Math.min(8, zoom));
     },
     onToggleCloneMenu: () => {
-      cloneMenu.toggle();
+      const next = cloneMenu.toggle();
+      if (next) sandboxDrawer.setOpen(false);
     },
   });
 
@@ -750,6 +751,9 @@ function bootstrap(): void {
     },
     onTeleport: (dest) => teleportPlayer(dest),
     onNewSeed: (newSeed) => resetEntireWorld(newSeed),
+    onToggle: (open) => {
+      if (open) cloneMenu.setOpen(false);
+    },
   });
 
   const settingsModal = new SettingsModal(uiRoot, settings, {
@@ -1505,6 +1509,41 @@ function bootstrap(): void {
   };
 
   requestAnimationFrame(frame);
+
+  // Dev-only debug handle for automated playtesting (stripped from production builds)
+  if (import.meta.env.DEV) {
+    (window as unknown as { __redScarfDev?: unknown }).__redScarfDev = {
+      input,
+      player,
+      powers,
+      sim,
+      cloneAgent,
+      sandboxDrawer,
+      settingsModal,
+      sandboxState,
+      getSnapshot: () => ({
+        x: player.state.x,
+        y: player.state.y,
+        vx: player.state.vx,
+        vy: player.state.vy,
+        grounded: player.state.grounded,
+        flying: player.state.flying,
+        meditating: player.state.meditating,
+        stage: player.state.evolutionStage,
+        powerOutput: player.state.powerOutput,
+        activePower: powers.activePower,
+        timeOfDay: sandboxState.timeOfDay,
+        weather: sandboxState.weather,
+        fps: Math.round(fpsSmooth),
+        chunks: sim.activeChunks,
+        openPanels: {
+          sandbox: sandboxDrawer.isOpen(),
+          settings: settingsModal.isOpen(),
+          wheel: powers.wheel.open,
+        },
+      }),
+    };
+  }
 
   // Register offline PWA Service Worker on supported origins
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

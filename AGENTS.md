@@ -35,7 +35,7 @@ Instructions for coding agents and human contributors working in `Red-Scarf`.
 ## Verification Checklist Before Every Commit
 
 ```bash
-npm test        # All Vitest suites (101 passing, 4 skipped) must pass
+npm test        # All Vitest suites (102 passing, 4 skipped) must pass
 npm run build   # tsc --noEmit && vite build must succeed with 0 errors
 ```
 

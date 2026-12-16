@@ -21,7 +21,7 @@
 ## Verification Commands
 ```bash
 npm install
-npm test        # 101 Vitest checks, 4 skipped
+npm test        # 102 Vitest checks, 4 skipped
 npm run build   # tsc --noEmit && vite build
 npm run dev     # Local dev server (default Vite port 5173)
 RUN_BENCH=1 npx vitest run tests/bench/perf.bench.test.ts   # optional timing report

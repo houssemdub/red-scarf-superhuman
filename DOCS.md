@@ -64,6 +64,11 @@ The world favors negative space. Asteroid belts, cloud banks, trees, caves, kelp
 
 The vertical world is bounded. **The Void** caps the sky above outer space with a darkened, star-dimmed band and no asteroids. At the bottom, a wide **Molten Sea** of 1350°C lava rests on a solid bedrock floor, with an undulating shoreline and obsidian crust flecks. The protagonist cannot fly past either bound. `B` Sandbox Tools includes **The Void** and **Lava Sea** teleport bookmarks.
 
+Alpine glacier tarns only form inside genuine bowls: each alpine column derives its water surface from the lower of the highest rims within 40 cells (classic trapping-rain-water level, capped at 20 cells deep), so tarns sit flat between cliffs with an ice cap on top instead of forming rectangular sheets where slopes cross a fixed altitude.
+
+### Side Panels
+The top-right **Clone Control** menu and the right-side **Sandbox Tools** drawer are mutually exclusive: opening one closes the other, so they never stack on top of each other.
+
 ### Particle Motion & Weather
 - Powders fall up to 5 cells/tick; fast liquids fall up to 7 and spread up to 8; magma is viscous but visibly oozes; gases rise up to 4 cells.
 - Rain and snow render as dense screen-space streaks/flakes at render rate, so weather reads at 60 fps even when the cellular tick is busy.

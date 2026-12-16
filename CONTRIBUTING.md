@@ -9,7 +9,7 @@ Thanks for taking a look. This is a zero-runtime-dependency browser game; keep i
 
 ## Before Opening a PR
 ```bash
-npm test        # 101 passing checks, 4 skipped
+npm test        # 102 passing checks, 4 skipped
 npm run build   # strict TypeScript + production bundle
 ```
 

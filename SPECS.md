@@ -45,7 +45,9 @@ Each cell in a `128×128` chunk (`16,384` cells = `64 KB` per chunk) is stored a
 ### Worldgen Density
 Asteroids, clouds, trees, surface props, kelp, and caves use world-space slots with low placement probability. Empty space is the default; remaining landmarks are deterministic and seam-aligned. The spawn campsite and its two framing trees bypass random placement.
 
+Alpine glacier tarns (`computeGlacierBasinTops` in `src/world/worldGen.ts`) fill only real bowls: for each alpine column in `sy ∈ [-140, -8]`, a bounded rim search over 40 cells on each side sets the water surface to `max(leftMinRim, rightMinRim)` (the trapping-rain-water level), clamped to `sy - 20` deep. Ice occupies the top 5 cells above the surface. Columns without a higher rim on both sides stay dry, so no rectangular sheet can float where a slope crosses a fixed altitude; the function depends only on world-space surface heights, keeping it seam-aligned across chunk borders.
+
 ### Verification
-- `npm test` — 101 Vitest checks (physics, worldgen, codec, bridge, player, clone, barrage, snapshot).
+- `npm test` — 102 Vitest checks (physics, worldgen, codec, bridge, player, clone, barrage, snapshot).
 - `npm run build` — `tsc --noEmit` plus Vite production bundle.
 - `RUN_BENCH=1 npx vitest run tests/bench/perf.bench.test.ts` — opt-in timing report; no wall-clock assertions in CI.
