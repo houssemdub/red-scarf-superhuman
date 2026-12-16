@@ -1,7 +1,7 @@
 import { Mat, MATERIAL_DEFS, type MaterialCategory } from '../sim/materials.ts';
 import type { SandboxToolType, WeatherType } from '../types.ts';
 
-export type TeleportDestination = 'space' | 'sky' | 'surface' | 'caves' | 'core';
+export type TeleportDestination = 'void' | 'space' | 'sky' | 'surface' | 'caves' | 'lava' | 'core';
 
 export interface SandboxState {
   tool: SandboxToolType;
@@ -50,10 +50,12 @@ const WEATHER_ITEMS: readonly { id: WeatherType; label: string }[] = [
 ];
 
 const TELEPORT_ITEMS: readonly { id: TeleportDestination; label: string }[] = [
+  { id: 'void', label: 'The Void' },
   { id: 'space', label: 'Outer Space' },
   { id: 'sky', label: 'Sky Clouds' },
   { id: 'surface', label: 'Surface' },
   { id: 'caves', label: 'Caves' },
+  { id: 'lava', label: 'Lava Sea' },
   { id: 'core', label: 'Deep Core' },
 ];
 

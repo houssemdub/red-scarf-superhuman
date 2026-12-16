@@ -728,7 +728,7 @@ export class PhysicsEngine {
     if (mat === Mat.SNOW && dy === 1 && this.chunks.isInBounds(wx, wy + 1) && (this.chunks.getCell(wx, wy + 1) & 0xff) === Mat.AIR) {
       const breeze = Math.sin(this.tick * 0.025 + wy * 0.04) >= 0 ? 1 : -1;
       // Gentle horizontal flutter through air so snowfall drifts organically
-      if (this.randFloat() < 0.28) {
+      if (this.randFloat() < 0.34) {
         const dx = this.randFloat() < 0.72 ? breeze : -breeze;
         const nx = wx + dx;
         if (this.chunks.isInBounds(nx, wy) && (this.chunks.getCell(nx, wy) & 0xff) === Mat.AIR) {
@@ -736,7 +736,7 @@ export class PhysicsEngine {
         }
         return;
       }
-      if (this.randFloat() < 0.36) {
+      if (this.randFloat() < 0.46) {
         const dx = this.randFloat() < 0.68 ? breeze : -breeze;
         const nx = wx + dx;
         const ny = wy + 1;
@@ -749,7 +749,7 @@ export class PhysicsEngine {
 
     // Try straight down with falling-sand gravity acceleration (up to 3 cells/tick when falling)
     if (this.chunks.isInBounds(wx, wy + dy)) {
-      const maxSteps = grav >= 0.8 && mat !== Mat.SNOW ? (getFlow(cell) === 3 ? 3 : 2) : 1;
+      const maxSteps = grav >= 0.8 && mat !== Mat.SNOW ? (getFlow(cell) === 3 ? 5 : 4) : 1;
       let landedY = wy;
       let landedCell = 0;
       for (let s = 1; s <= maxSteps; s++) {
@@ -832,7 +832,12 @@ export class PhysicsEngine {
       const belowMat = belowCell & 0xff;
       if (this.canDisplaceForLiquid(belowMat, myDensity)) {
         if (visc <= 2 || this.randFloat() < 2 / (visc + 1)) {
-          const maxSteps = grav >= 0.8 && visc <= 2 ? (prevFlow === 3 ? 3 : 2) : 1;
+          const fluidFast = visc <= 3;
+          const maxSteps = grav >= 0.8
+            ? prevFlow === 3
+              ? (fluidFast ? 7 : 2)
+              : (fluidFast ? 4 : 1)
+            : 1;
           let landedY = wy + dy;
           let landedCell = belowCell;
           for (let s = 2; s <= maxSteps; s++) {
@@ -915,7 +920,7 @@ export class PhysicsEngine {
     // 4. Brisk 1-4 cell horizontal equalization with persistent flow direction (no basin shimmer)
     if (visc > 1 && this.randFloat() >= 1 / visc) return;
 
-    const maxSpread = visc <= 1 ? 4 : 1;
+    const maxSpread = visc <= 1 ? 8 : visc <= 3 ? 2 : 1;
     for (let attempt = 0; attempt < 2; attempt++) {
       const dx = attempt === 0 ? dir0 : -dir0;
       let targetX = wx;
@@ -976,12 +981,12 @@ export class PhysicsEngine {
       if (wy > Y_EXOSPHERE && this.chunks.isInBounds(wx, wy + 1) && (this.chunks.getCell(wx, wy + 1) & 0xff) === Mat.AIR) {
         const temp = getTempC(cell);
         if (weather === 'snow' || (weather !== 'clear' && temp <= 0)) {
-          if (this.randFloat() < 0.005) {
+          if (this.randFloat() < 0.009) {
             this.chunks.setCell(wx, wy + 1, packCell(Mat.SNOW, -6, hashVariant(wx, wy + 1), 0, 3, parity));
             this.markMoved(wx - originX, wy + 1 - originY, width);
           }
         } else if (weather === 'rain' || weather === 'storm') {
-          const rainChance = weather === 'storm' ? 0.009 : 0.004;
+          const rainChance = weather === 'storm' ? 0.016 : 0.008;
           if (this.randFloat() < rainChance) {
             this.chunks.setCell(wx, wy + 1, packCell(Mat.WATER, 16, hashVariant(wx, wy + 1), 0, 3, parity));
             this.markMoved(wx - originX, wy + 1 - originY, width);
@@ -991,12 +996,12 @@ export class PhysicsEngine {
         }
       }
 
-      // Gentle tropospheric drift
+      // Brisk tropospheric drift
       const windDx = weather === 'storm' ? 1 : (this.randU32() & 3) === 0 ? 1 : -1;
       const targetDy = wy > Y_TROPOSPHERE ? -1 : wy < Y_EXOSPHERE + 60 ? 1 : 0;
       const nx = wx + windDx;
       const ny = wy + targetDy;
-      if (this.randFloat() < 0.25 && this.chunks.isInBounds(nx, ny) && (this.chunks.getCell(nx, ny) & 0xff) === Mat.AIR) {
+      if (this.randFloat() < 0.65 && this.chunks.isInBounds(nx, ny) && (this.chunks.getCell(nx, ny) & 0xff) === Mat.AIR) {
         this.swapCells(wx, wy, cell, nx, ny, 0, originX, originY, width, parity);
       }
       return;
@@ -1009,7 +1014,7 @@ export class PhysicsEngine {
     const dx = ((this.randU32() % 3) | 0) - 1;
 
     // Prefer rising straight or diagonally (2-cell lift for lively steam/smoke)
-    if (this.randFloat() < 0.82) {
+    if (this.randFloat() < 0.9) {
       const nx = wx + dx;
       const ny = wy + riseDy;
       if (this.chunks.isInBounds(nx, ny)) {
@@ -1025,6 +1030,15 @@ export class PhysicsEngine {
             if ((t2 & 0xff) === Mat.AIR) {
               finalY = ny2;
               finalTarget = t2;
+              // Strong buoyancy: a third cell of lift for lively steam and smoke plumes.
+              const ny3 = ny2 + riseDy;
+              if (this.randFloat() < 0.45 && this.chunks.isInBounds(nx, ny3)) {
+                const t3 = this.chunks.getCell(nx, ny3);
+                if ((t3 & 0xff) === Mat.AIR) {
+                  finalY = ny3;
+                  finalTarget = t3;
+                }
+              }
             }
           }
           this.swapCells(wx, wy, cell, finalX, finalY, finalTarget, originX, originY, width, parity);
@@ -1084,7 +1098,7 @@ export class PhysicsEngine {
     const spanY = maxY - minY + 1;
 
     if (weather === 'rain' || weather === 'storm') {
-      const drops = weather === 'storm' ? 16 : 8;
+      const drops = weather === 'storm' ? 34 : 20;
       for (let i = 0; i < drops; i++) {
         const wx = originX + (this.randU32() % width);
         const wy = minY + (this.randU32() % spanY);
@@ -1115,7 +1129,7 @@ export class PhysicsEngine {
     }
 
     if (weather === 'snow') {
-      const flakes = 10;
+      const flakes = 26;
       for (let i = 0; i < flakes; i++) {
         const wx = originX + (this.randU32() % width);
         const wy = minY + (this.randU32() % spanY);
@@ -1465,63 +1479,6 @@ export class PhysicsEngine {
         }
       }
     }
-  }
-
-  /**
-   * Thermal Inversion Pulse: reflects each cell's temperature about the local mean, so hot
-   * pockets freeze while cold pockets heat. Reuses the existing phase-transition machinery
-   * on the next tick rather than duplicating melt/freeze rules.
-   */
-  applyThermalInversion(
-    x: number,
-    y: number,
-    radius: number,
-    power: number,
-    stage: number
-  ): void {
-    const cx = Math.round(x);
-    const cy = Math.round(y);
-    const r = Math.max(4, Math.round(radius));
-    const r2 = r * r;
-
-    // Local mean temperature seeds the reflection axis.
-    let sum = 0;
-    let count = 0;
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        const d2 = dx * dx + dy * dy;
-        if (d2 > r2) continue;
-        const wx = cx + dx;
-        const wy = cy + dy;
-        if (!this.chunks.isInBounds(wx, wy)) continue;
-        const cell = this.chunks.getCell(wx, wy);
-        if ((cell & 0xff) === Mat.AIR) continue;
-        sum += getTempC(cell);
-        count++;
-      }
-    }
-    if (count === 0) return;
-    const pivot = sum / count;
-
-    // `power` and `stage` scale how completely the gradient is mirrored.
-    const mirror = Math.min(1, 0.55 + power * 0.3 + stage * 0.05);
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        const d2 = dx * dx + dy * dy;
-        if (d2 > r2) continue;
-        const wx = cx + dx;
-        const wy = cy + dy;
-        if (!this.chunks.isInBounds(wx, wy)) continue;
-        const cell = this.chunks.getCell(wx, wy);
-        if ((cell & 0xff) === Mat.AIR) continue;
-        const falloff = 1 - Math.sqrt(d2) / (r + 1);
-        const temp = getTempC(cell);
-        const inverted = pivot + (pivot - temp) * mirror * (0.45 + 0.55 * falloff);
-        this.chunks.setCell(wx, wy, setTempC(cell, inverted));
-      }
-    }
-
-    this.pushEvent('boil', x, y, 0.4);
   }
 
   applyThermalBrush(x: number, y: number, radius: number, deltaTemp: number): void {
@@ -1959,8 +1916,38 @@ export class PhysicsEngine {
     if (speed < 0.5) return;
     const ux = vx / speed;
     const uy = vy / speed;
-    const push = Math.max(1, Math.min(5, Math.round(speed * 0.2 * power)));
-    this.displaceCircle(Math.round(x), Math.round(y), Math.max(2, Math.round(radius)), ux, uy, push);
+    const push = Math.max(1, Math.min(7, Math.round(speed * 0.26 * power)));
+    const r = Math.max(2, Math.round(radius));
+    const r2 = r * r;
+    const parity = this.tick & 1;
+
+    // Radial bow-shock displacement: air, cloud, smoke, and liquids part outward from the
+    // hull instead of being shoved forward, which carves a visible flight tunnel.
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > r2) continue;
+        const wx = x + dx;
+        const wy = y + dy;
+        if (!this.chunks.isInBounds(wx, wy)) continue;
+        const cell = this.chunks.getCell(wx, wy);
+        const mat = cell & 0xff;
+        if (mat === Mat.AIR || MAT_STATE[mat] === StateKind.SOLID) continue;
+
+        const dist = Math.sqrt(d2) || 1;
+        const rx = dx / dist;
+        const ry = dy / dist;
+        // Slight backward bias so the tunnel collapses behind the hero.
+        const bias = dx * ux + dy * uy > 0 ? 0.35 : 1;
+        const tx = Math.round(wx + (rx * 0.9 - ux * 0.35) * push * bias);
+        const ty = Math.round(wy + (ry * 0.9 - uy * 0.35) * push * bias);
+        if (this.chunks.isInBounds(tx, ty) && isGasOrEmpty(this.chunks.getCell(tx, ty) & 0xff)) {
+          const dst = this.chunks.getCell(tx, ty);
+          this.chunks.setCell(tx, ty, setParity(setFlow(cell, 3), parity));
+          this.chunks.setCell(wx, wy, dst);
+        }
+      }
+    }
   }
 
   applyPebbleLift(x: number, y: number, radius: number, strength: number): void {
@@ -2402,102 +2389,6 @@ export class PhysicsEngine {
     this.pushEvent('lightning', x1, y1, Math.min(1, 0.55 + effPower * 0.2 + stage * 0.08));
   }
 
-  applyEarthPillar(
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    power: number,
-    stage: EvolutionStage
-  ): void {
-    const cx = Math.round(x);
-    let baseY = Math.round(y);
-    const w = Math.max(2, Math.round(width));
-    const h = Math.max(4, Math.round(height));
-    const parity = this.tick & 1;
-
-    // Scan downward from (x, y) to locate solid ground (or keep y if underground/mid-air)
-    if (this.chunks.isInBounds(cx, baseY)) {
-      const startMat = this.chunks.getCell(cx, baseY) & 0xff;
-      const startKind = MAT_STATE[startMat];
-      if (startKind !== StateKind.SOLID && startKind !== StateKind.POWDER) {
-        const maxScan = 64;
-        for (let dy = 1; dy <= maxScan; dy++) {
-          const sy = baseY + dy;
-          if (!this.chunks.isInBounds(cx, sy)) break;
-          const m = this.chunks.getCell(cx, sy) & 0xff;
-          const k = MAT_STATE[m];
-          if (k === StateKind.SOLID || k === StateKind.POWDER) {
-            baseY = sy;
-            break;
-          }
-        }
-      }
-    }
-
-    // Raise tapered natural granite/sandstone monolith upward from baseY to baseY - h
-    const maxHalfW = Math.max(1, Math.round(w * 0.5));
-    for (let row = -1; row <= h; row++) {
-      const wy = baseY - row;
-      const t = Math.max(0, row / h);
-      const halfW = Math.max(1, Math.round(maxHalfW * (1 - t * 0.42)));
-
-      for (let dx = -halfW; dx <= halfW; dx++) {
-        const wx = cx + dx;
-        if (!this.chunks.isInBounds(wx, wy)) continue;
-
-        const existingCell = this.chunks.getCell(wx, wy);
-        const existingMat = existingCell & 0xff;
-        if (existingMat === Mat.BEDROCK) continue;
-
-        const existingKind = MAT_STATE[existingMat];
-        // Allow anchoring 1-2 rows at base; above base displace AIR, liquids, gases, energy, and soft foliage
-        const canReplace =
-          row <= 0 ||
-          existingMat === Mat.AIR ||
-          existingKind === StateKind.LIQUID ||
-          existingKind === StateKind.GAS ||
-          existingKind === StateKind.ENERGY ||
-          existingMat === Mat.SNOW ||
-          existingMat === Mat.LEAVES ||
-          existingMat === Mat.VINE ||
-          existingMat === Mat.WILDFLOWER;
-
-        if (!canReplace) continue;
-
-        // Displace water/liquid cleanly outward so pillars splash through lakes
-        if (existingKind === StateKind.LIQUID) {
-          const pushDir = dx < 0 ? -1 : 1;
-          const tx = wx + pushDir * (halfW - Math.abs(dx) + 2);
-          const ty = wy - 1;
-          if (this.chunks.isInBounds(tx, ty) && (this.chunks.getCell(tx, ty) & 0xff) === Mat.AIR) {
-            this.chunks.setCell(tx, ty, setParity(setFlow(existingCell, 3), parity));
-          }
-        }
-
-        const isEdgeOrStrata = Math.abs(dx) === halfW || ((wy + (hashVariant(wx, wy) & 3)) % 5 === 0);
-        const rockMat = isEdgeOrStrata ? Mat.SANDSTONE : Mat.GRANITE;
-        this.chunks.setCell(wx, wy, packCell(rockMat, 20, hashVariant(wx, wy), 0, 0, parity));
-      }
-    }
-
-    // Scatter gravel debris chunks at the crest
-    const crestY = baseY - h;
-    const crestHalfW = Math.max(1, Math.round(maxHalfW * 0.6)) + 2;
-    const debrisCount = Math.min(12, Math.max(4, Math.round(w * 0.8 + stage)));
-    for (let i = 0; i < debrisCount; i++) {
-      const dx = ((this.randU32() % (crestHalfW * 2 + 1)) | 0) - crestHalfW;
-      const dy = 1 + (this.randU32() % 3);
-      const wx = cx + dx;
-      const wy = crestY - dy;
-      if (this.chunks.isInBounds(wx, wy) && (this.chunks.getCell(wx, wy) & 0xff) === Mat.AIR) {
-        this.chunks.setCell(wx, wy, packCell(Mat.GRAVEL, 20, hashVariant(wx, wy), 0, 3, parity));
-      }
-    }
-
-    this.pushEvent('shatter', cx, baseY - (h >> 1), Math.min(1, 0.4 + power * 0.2 + stage * 0.06));
-  }
-
   spawnSolarFlare(
     x: number,
     y: number,
@@ -2722,7 +2613,8 @@ export class PhysicsEngine {
     originX: number,
     originY: number,
     width: number,
-    height: number
+    height: number,
+    paint = true
   ): { x: number; y: number; w: number; h: number } | null {
     let minX = width;
     let minY = height;
@@ -2742,12 +2634,13 @@ export class PhysicsEngine {
         const lx = wx - originX;
         const ly = wy - originY;
         if (lx < 0 || ly < 0 || lx >= width || ly >= height) continue;
+        mark(lx, ly);
+        if (!paint) continue;
         const o = (ly * width + lx) << 2;
         out[o] = this.tkMat[i];
         out[o + 1] = encodeTempByte(this.tkTemp[i]);
         out[o + 2] = ((i & 3) << 6) | 3;
         out[o + 3] = Math.max(out[o + 3], this.tkCompressed > 0.2 ? 255 : 210);
-        mark(lx, ly);
       }
     }
 
@@ -2760,12 +2653,13 @@ export class PhysicsEngine {
         const lx = wx - originX;
         const ly = wy - originY;
         if (lx < 0 || ly < 0 || lx >= width || ly >= height) continue;
+        mark(lx, ly);
+        if (!paint) continue;
         const o = (ly * width + lx) << 2;
         out[o] = proj.isMeteor ? Mat.MAGMA : proj.mats[i];
         out[o + 1] = encodeTempByte(proj.isMeteor ? Math.max(proj.temps[i], 1800) : proj.temps[i]);
         out[o + 2] = ((i & 3) << 6) | 3;
         out[o + 3] = 255;
-        mark(lx, ly);
       }
     }
 
@@ -2786,12 +2680,13 @@ export class PhysicsEngine {
           if (d2 > r2) continue;
           const lx = cx + dx - originX;
           if (lx < 0 || lx >= width) continue;
+          mark(lx, ly);
+          if (!paint) continue;
           const o = (ly * width + lx) << 2;
           out[o] = d2 <= innerR2 ? Mat.FIRE : Mat.MAGMA;
           out[o + 1] = solarTempByte;
           out[o + 2] = (((lx + ly) & 3) << 6) | 3;
           out[o + 3] = 255;
-          mark(lx, ly);
         }
       }
     }

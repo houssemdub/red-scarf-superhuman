@@ -31,7 +31,12 @@ function time(times: number, fn: () => void): number[] {
 
 function ambientWorld(radius: 1 | 2 | 3 | 4 | 5) {
   const chunks = new ChunkManager(1, radius, () => new Uint32Array(CHUNK_CELLS).fill(packCell(Mat.AIR, 20)));
-  chunks.updateCenter(64, 64);
+  const center = chunks.beginCenterWindow(64, 64);
+  for (let cy = center.centerCy - radius; cy <= center.centerCy + radius; cy++) {
+    for (let cx = center.centerCx - radius; cx <= center.centerCx + radius; cx++) {
+      chunks.prewarmChunk(cx, cy);
+    }
+  }
   return chunks;
 }
 
@@ -88,5 +93,40 @@ describe.skipIf(!enabled)('performance benchmarks', { timeout: 120000 }, () => {
     for (let i = 0; i < 10; i++) engine.step();
     const tick = stats(time(20, () => engine.step()));
     console.log(`solid rock 11x11: tick p50 ${tick.p50.toFixed(2)}ms p95 ${tick.p95.toFixed(2)}ms`);
+  });
+
+  it('steady-state tick + rect pack with moving water', { timeout: 120000 }, () => {
+    for (const radius of [4, 5] as const) {
+      const chunks = new ChunkManager(1, radius, () => new Uint32Array(CHUNK_CELLS).fill(packCell(Mat.AIR, 20)));
+      const center = chunks.beginCenterWindow(64, 64);
+      for (let cy = center.centerCy - radius; cy <= center.centerCy + radius; cy++) {
+        for (let cx = center.centerCx - radius; cx <= center.centerCx + radius; cx++) {
+          chunks.prewarmChunk(cx, cy);
+        }
+      }
+      const engine = new PhysicsEngine(chunks, true);
+      engine.applyRect(-6, 0, 6, 0, Mat.BEDROCK, true);
+      for (let x = -5; x <= 5; x++) {
+        for (let y = -8; y < 0; y++) chunks.setCell(x, y, packCell(Mat.WATER, 20));
+      }
+      const { width, height } = chunks.getOrigin();
+      const snap = new Uint8Array(width * height * 4);
+
+      // First pack is full-window; subsequent dynamic ticks pack only the dirty rect.
+      chunks.packSnapshot(snap, 0.5);
+      const samples: number[] = [];
+      for (let i = 0; i < 30; i++) {
+        const t0 = performance.now();
+        engine.step();
+        chunks.packSnapshot(snap, 0.5);
+        samples.push(performance.now() - t0);
+      }
+      const combined = stats(samples);
+      const rect = chunks.getDirtyRect();
+      console.log(
+        `radius ${radius} dynamic tick+pack: p50 ${combined.p50.toFixed(2)}ms p95 ${combined.p95.toFixed(2)}ms ` +
+          `(last rect ${rect.w}x${rect.h})`
+      );
+    }
   });
 });

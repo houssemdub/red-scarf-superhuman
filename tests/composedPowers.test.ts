@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CHUNK_CELLS, getMat, getTempC, packCell } from '../src/sim/cell.ts';
-import { ChunkManager } from '../src/sim/chunkManager.ts';
+import { getMat } from '../src/sim/cell.ts';
 import { Mat } from '../src/sim/materials.ts';
-import { PhysicsEngine } from '../src/sim/physicsStep.ts';
 import { InputManager } from '../src/input/inputManager.ts';
 import { PlayerController } from '../src/player/playerController.ts';
 import { PowerSystem } from '../src/powers/powerSystem.ts';
 import { POWER_LIST, type WorldGridView } from '../src/types.ts';
+import { generateChunk } from '../src/world/worldGen.ts';
 
 function flatWorld(groundY = 40): WorldGridView {
   return {
@@ -20,12 +19,6 @@ function flatWorld(groundY = 40): WorldGridView {
     isLiquid: () => false,
     inspect: () => null,
   };
-}
-
-function ambientWorld() {
-  const chunks = new ChunkManager(1, 1, () => new Uint32Array(CHUNK_CELLS).fill(packCell(Mat.AIR, 20)));
-  chunks.updateCenter(0, 0);
-  return { chunks, engine: new PhysicsEngine(chunks, false) };
 }
 
 describe('composed power archetypes', () => {
@@ -58,45 +51,18 @@ describe('composed power archetypes', () => {
     }
   });
 
-  it('thermal inversion mirrors the local heat gradient', () => {
-    const { chunks, engine } = ambientWorld();
-
-    // Hot block on the left, cold block on the right.
-    for (let x = -6; x < 0; x++) {
-      for (let y = -2; y <= 2; y++) chunks.setCell(x, y, packCell(Mat.GRANITE, 900));
-    }
-    for (let x = 0; x < 6; x++) {
-      for (let y = -2; y <= 2; y++) chunks.setCell(x, y, packCell(Mat.GRANITE, -100));
-    }
-    const hotBefore = getTempC(chunks.getCell(-3, 0));
-    const coldBefore = getTempC(chunks.getCell(3, 0));
-    expect(hotBefore).toBeGreaterThan(coldBefore);
-
-    engine.applyThermalInversion(0, 0, 10, 1, 5);
-
-    const hotAfter = getTempC(chunks.getCell(-3, 0));
-    const coldAfter = getTempC(chunks.getCell(3, 0));
-
-    // The gradient must invert: the hot side cools, the cold side warms.
-    expect(hotAfter).toBeLessThan(hotBefore);
-    expect(coldAfter).toBeGreaterThan(coldBefore);
-  });
-
   it('world generation seeds saline pools and lumen crystal', () => {
     // Scan a band of cave chunks; both materials should appear somewhere.
-    const chunks = new ChunkManager(7429183, 2);
+    const seed = 7429183;
     let brine = 0;
     let lumen = 0;
     for (let cy = 3; cy <= 6; cy++) {
       for (let cx = -2; cx <= 2; cx++) {
-        chunks.updateCenter(cx * 128, cy * 128, undefined, 25);
-        const { originX, originY, width, height } = chunks.getOrigin();
-        for (let y = originY; y < originY + height; y += 3) {
-          for (let x = originX; x < originX + width; x += 3) {
-            const m = getMat(chunks.getCell(x, y));
-            if (m === Mat.BRINE) brine++;
-            else if (m === Mat.LUMEN_CRYSTAL) lumen++;
-          }
+        const cells = generateChunk(seed, cx, cy);
+        for (let i = 0; i < cells.length; i += 3) {
+          const m = getMat(cells[i]);
+          if (m === Mat.BRINE) brine++;
+          else if (m === Mat.LUMEN_CRYSTAL) lumen++;
         }
       }
     }

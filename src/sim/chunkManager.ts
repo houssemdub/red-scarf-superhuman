@@ -38,12 +38,6 @@ export interface Chunk {
    * keeps its chunk awake so no stochastic or drifting rule is skipped.
    */
   dynamicCount: number;
-  /**
-   * Set when a cell with any emissive value was written. Emissive cells re-seed light at
-   * every cell, so their influence is not bounded by the bleed pad and the whole window
-   * must be re-uploaded.
-   */
-  emissiveDirty: boolean;
 }
 
 export type ChunkGeneratorFn = (seed: number, cx: number, cy: number) => Uint32Array;
@@ -64,14 +58,11 @@ for (let raw = 0; raw < 65536; raw++) {
 }
 
 const MAT_EMISSIVE_255 = new Uint8Array(256);
-/** 1 when the material emits light at all; drives whole-window refresh decisions. */
-const MAT_EMITS = new Uint8Array(256);
 const MAT_SKY_ATTEN = new Uint8Array(256);
 const MAT_BLEED_DECAY = new Uint8Array(256);
 
 for (let id = 0; id < 256; id++) {
   MAT_EMISSIVE_255[id] = Math.min(255, Math.round(MAT_EMISSIVE[id] * 255));
-  MAT_EMITS[id] = MAT_EMISSIVE[id] > 0 ? 1 : 0;
   const st = MAT_STATE[id];
   if (id === Mat.AIR) {
     MAT_SKY_ATTEN[id] = 0;
@@ -442,7 +433,6 @@ export class ChunkManager {
         lastChangeTick: this.simTick,
         nonAirCount: 0,
         dynamicCount: 0,
-        emissiveDirty: false,
       };
       nextChunk.nonAirCount = countNonAir(nextChunk.cells);
       nextChunk.dynamicCount = countDynamic(nextChunk.cells);
@@ -582,9 +572,6 @@ export class ChunkManager {
       if (wasDynamic !== isDynamic) {
         chunk.dynamicCount += isDynamic ? 1 : -1;
       }
-      if (MAT_EMITS[prev & 0xff] === 1 || MAT_EMITS[uval & 0xff] === 1) {
-        chunk.emissiveDirty = true;
-      }
     }
     return true;
   }
@@ -694,12 +681,12 @@ export class ChunkManager {
    *   B = (variant << 6) | (state << 3) | flow
    *   A = lightByte (vertical sky penetration + emissive/thermal boost + local light bleed)
    *
-   * The whole window is repacked. Rect-local packing was tried and rejected: emissive
-   * chains (magma runs, fire, lumen crystal) re-seed light at every cell, so a change can
-   * influence pixels arbitrarily far away and no finite pad can bound it. The dirty
-   * rectangle is still reported for the caller's GPU upload and transferable size.
+   * Only the dirty rectangle (plus any caller-supplied overlay rectangle) is repacked.
+   * Light bleed is bounded by `LIGHT_BLEED_RADIUS`, so the padded dirty rectangle fully
+   * contains every cell whose light can change. The whole window is repacked only when the
+   * origin/sky baseline moves or when a full refresh was requested.
    */
-  packSnapshot(out: Uint8Array, timeOfDay: number): void {
+  packSnapshot(out: Uint8Array, timeOfDay: number, extraRect?: SnapshotRect): void {
     const width = this.width;
     const height = this.height;
     const side = this.side;
@@ -713,9 +700,37 @@ export class ChunkManager {
     // Quantised sun angle: a visible step re-baselines every column's light.
     this.skyKey = Math.round(wrapped * 256);
 
-    this.dirtyRect = this.computeDirtyRect();
-    const early = this.dirtyRect;
-    if (early.w <= 0 || early.h <= 0) return;
+    const dirty = this.computeDirtyRect();
+    let x0 = dirty.x;
+    let y0 = dirty.y;
+    let x1 = dirty.x + dirty.w;
+    let y1 = dirty.y + dirty.h;
+
+    if (extraRect && extraRect.w > 0 && extraRect.h > 0) {
+      const ex1 = extraRect.x + extraRect.w;
+      const ey1 = extraRect.y + extraRect.h;
+      if (x1 <= x0 || y1 <= y0) {
+        x0 = extraRect.x;
+        y0 = extraRect.y;
+        x1 = ex1;
+        y1 = ey1;
+      } else {
+        if (extraRect.x < x0) x0 = extraRect.x;
+        if (extraRect.y < y0) y0 = extraRect.y;
+        if (ex1 > x1) x1 = ex1;
+        if (ey1 > y1) y1 = ey1;
+      }
+    }
+
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > width) x1 = width;
+    if (y1 > height) y1 = height;
+    if (x1 <= x0 || y1 <= y0) {
+      this.dirtyRect = { x: 0, y: 0, w: 0, h: 0 };
+      return;
+    }
+    this.dirtyRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 
     const dayFactor = 0.5 - 0.5 * Math.cos(wrapped * Math.PI * 2);
     let skyStart = (0.24 + 0.76 * dayFactor) * 255;
@@ -727,73 +742,77 @@ export class ChunkManager {
     }
 
     const startLightInt = Math.round(skyStart);
-    colLight.fill(startLightInt);
 
-    // Pass 1: pack R, G, B and the seed light (sky penetration + emissive) per cell.
-    let pIdx = 0;
-    let oIdx = 0;
-    for (let gy = 0; gy < side; gy++) {
-      const rowChunkBase = gy * side;
-      for (let cyLocal = 0; cyLocal < CHUNK_SIZE; cyLocal++) {
-        const cellRowOffset = cyLocal << CHUNK_SHIFT;
-        let lx = 0;
-        for (let gx = 0; gx < side; gx++) {
-          const chunk = grid[rowChunkBase + gx];
-          if (!chunk) {
-            for (let cxLocal = 0; cxLocal < CHUNK_SIZE; cxLocal++) {
-              out[oIdx] = Mat.AIR;
-              out[oIdx + 1] = 0;
-              out[oIdx + 2] = 0;
-              lightBuf[pIdx] = colLight[lx];
-              decayBuf[pIdx] = MAT_BLEED_DECAY[Mat.AIR];
-              pIdx++;
-              oIdx += 4;
-              lx++;
-            }
-            continue;
-          }
-          const cells = chunk.cells;
-          for (let cxLocal = 0; cxLocal < CHUNK_SIZE; cxLocal++) {
-            const cell = cells[cellRowOffset | cxLocal];
-            const mat = cell & 0xff;
-            const tempRaw = (cell >>> TEMP_SHIFT) & TEMP_MASK;
-
-            out[oIdx] = mat;
-            out[oIdx + 1] = TEMP_RAW_TO_BYTE[tempRaw];
-            out[oIdx + 2] =
-              ((cell >>> 30) << 6) | (((cell >>> 27) & 7) << 3) | ((cell >>> 25) & 3);
-
-            // Sky column attenuation
-            let cLight = colLight[lx];
-            const atten = MAT_SKY_ATTEN[mat];
-            if (atten > 0) {
-              cLight = cLight > atten ? cLight - atten : 0;
-              colLight[lx] = cLight;
-            }
-
-            // Material emissive + thermal blackbody glow above 450C
-            let emissive = MAT_EMISSIVE_255[mat];
-            if (tempRaw > HOT_GLOW_RAW_START && mat !== Mat.AIR) {
-              const hot = ((tempRaw - HOT_GLOW_RAW_START) * 220) / (HOT_GLOW_RAW_MAX - HOT_GLOW_RAW_START);
-              if (hot > emissive) emissive = hot > 255 ? 255 : hot | 0;
-            }
-
-            lightBuf[pIdx] = cLight > emissive ? cLight : emissive;
-            decayBuf[pIdx] = MAT_BLEED_DECAY[mat];
-            pIdx++;
-            oIdx += 4;
-            lx++;
-          }
+    // Baseline every rect column at the top of the rect by walking the rows above it.
+    // For a full-window pack y0 is 0, so this loop costs nothing.
+    for (let lx = x0; lx < x1; lx++) colLight[lx] = startLightInt;
+    for (let ly = 0; ly < y0; ly++) {
+      const chunkRow = (ly >>> CHUNK_SHIFT) * side;
+      const cellRowOffset = (ly & CHUNK_MASK) << CHUNK_SHIFT;
+      for (let lx = x0; lx < x1; lx++) {
+        const chunk = grid[chunkRow + (lx >>> CHUNK_SHIFT)];
+        if (!chunk) continue;
+        const mat = chunk.cells[cellRowOffset | (lx & CHUNK_MASK)] & 0xff;
+        const atten = MAT_SKY_ATTEN[mat];
+        if (atten > 0) {
+          const cur = colLight[lx];
+          colLight[lx] = cur > atten ? cur - atten : 0;
         }
       }
     }
 
-    // Pass 2: horizontal two-way bleed. `decayBuf` is a compact sequential array, so
-    // this walk stays cache friendly instead of striding the 4-byte RGBA buffer.
-    for (let y = 0; y < height; y++) {
+    // Pass 1: pack R, G, B and the seed light (sky penetration + emissive) per rect cell.
+    for (let ly = y0; ly < y1; ly++) {
+      const rowBase = ly * width;
+      const chunkRow = (ly >>> CHUNK_SHIFT) * side;
+      const cellRowOffset = (ly & CHUNK_MASK) << CHUNK_SHIFT;
+      for (let lx = x0; lx < x1; lx++) {
+        const idx = rowBase + lx;
+        const oIdx = idx << 2;
+        const chunk = grid[chunkRow + (lx >>> CHUNK_SHIFT)];
+        if (!chunk) {
+          out[oIdx] = Mat.AIR;
+          out[oIdx + 1] = 0;
+          out[oIdx + 2] = 0;
+          lightBuf[idx] = colLight[lx];
+          decayBuf[idx] = MAT_BLEED_DECAY[Mat.AIR];
+          continue;
+        }
+
+        const cell = chunk.cells[cellRowOffset | (lx & CHUNK_MASK)];
+        const mat = cell & 0xff;
+        const tempRaw = (cell >>> TEMP_SHIFT) & TEMP_MASK;
+
+        out[oIdx] = mat;
+        out[oIdx + 1] = TEMP_RAW_TO_BYTE[tempRaw];
+        out[oIdx + 2] =
+          ((cell >>> 30) << 6) | (((cell >>> 27) & 7) << 3) | ((cell >>> 25) & 3);
+
+        // Sky column attenuation
+        let cLight = colLight[lx];
+        const atten = MAT_SKY_ATTEN[mat];
+        if (atten > 0) {
+          cLight = cLight > atten ? cLight - atten : 0;
+          colLight[lx] = cLight;
+        }
+
+        // Material emissive + thermal blackbody glow above 450C
+        let emissive = MAT_EMISSIVE_255[mat];
+        if (tempRaw > HOT_GLOW_RAW_START && mat !== Mat.AIR) {
+          const hot = ((tempRaw - HOT_GLOW_RAW_START) * 220) / (HOT_GLOW_RAW_MAX - HOT_GLOW_RAW_START);
+          if (hot > emissive) emissive = hot > 255 ? 255 : hot | 0;
+        }
+
+        lightBuf[idx] = cLight > emissive ? cLight : emissive;
+        decayBuf[idx] = MAT_BLEED_DECAY[mat];
+      }
+    }
+
+    // Pass 2: horizontal two-way bleed within the rect.
+    for (let y = y0; y < y1; y++) {
       const rowBase = y * width;
-      let carry = lightBuf[rowBase];
-      for (let x = 1; x < width; x++) {
+      let carry = lightBuf[rowBase + x0];
+      for (let x = x0 + 1; x < x1; x++) {
         const idx = rowBase + x;
         const decay = decayBuf[idx];
         carry = carry > decay ? carry - decay : 0;
@@ -801,8 +820,8 @@ export class ChunkManager {
         if (carry > cur) lightBuf[idx] = carry;
         else carry = cur;
       }
-      carry = lightBuf[rowBase + width - 1];
-      for (let x = width - 2; x >= 0; x--) {
+      carry = lightBuf[rowBase + x1 - 1];
+      for (let x = x1 - 2; x >= x0; x--) {
         const idx = rowBase + x;
         const decay = decayBuf[idx];
         carry = carry > decay ? carry - decay : 0;
@@ -815,13 +834,14 @@ export class ChunkManager {
     // Pass 3: vertical two-way bleed, then write the final A channel. Both directions
     // matter: rising light lifts cave floors, descending light falls from glowing ceilings.
     const downBuf = this.downBuf;
-    for (let x = 0; x < width; x++) {
-      downBuf[x] = lightBuf[x];
+    const seedRow = y0 * width;
+    for (let x = x0; x < x1; x++) {
+      downBuf[seedRow + x] = lightBuf[seedRow + x];
     }
-    for (let y = 1; y < height; y++) {
+    for (let y = y0 + 1; y < y1; y++) {
       const rowBase = y * width;
       const aboveBase = rowBase - width;
-      for (let x = 0; x < width; x++) {
+      for (let x = x0; x < x1; x++) {
         const idx = rowBase + x;
         const above = downBuf[aboveBase + x];
         const decay = decayBuf[idx];
@@ -831,17 +851,17 @@ export class ChunkManager {
       }
     }
 
-    const lastRow = (height - 1) * width;
-    for (let x = 0; x < width; x++) {
+    const lastRow = (y1 - 1) * width;
+    for (let x = x0; x < x1; x++) {
       const idx = lastRow + x;
       const finalLight = lightBuf[idx] > downBuf[idx] ? lightBuf[idx] : downBuf[idx];
       lightBuf[idx] = finalLight;
       out[(idx << 2) + 3] = finalLight;
     }
-    for (let y = height - 2; y >= 0; y--) {
+    for (let y = y1 - 2; y >= y0; y--) {
       const rowBase = y * width;
       const belowBase = rowBase + width;
-      for (let x = 0; x < width; x++) {
+      for (let x = x0; x < x1; x++) {
         const idx = rowBase + x;
         const below = lightBuf[belowBase + x];
         const decay = decayBuf[idx];
@@ -859,7 +879,6 @@ export class ChunkManager {
       const chunk = grid[i];
       if (chunk) {
         chunk.dirty = false;
-        chunk.emissiveDirty = false;
       }
     }
   }
@@ -902,12 +921,10 @@ export class ChunkManager {
     let minCy = side;
     let maxCx = -1;
     let maxCy = -1;
-    let emissive = false;
 
     for (let gy = 0; gy < side; gy++) {
       for (let gx = 0; gx < side; gx++) {
         const chunk = this.grid[gy * side + gx];
-        if (chunk && chunk.emissiveDirty) emissive = true;
         // A missing chunk changes what the full pack writes, so it counts as dirty.
         if (!chunk || chunk.dirty) {
           if (gx < minCx) minCx = gx;
@@ -916,11 +933,6 @@ export class ChunkManager {
           if (gy > maxCy) maxCy = gy;
         }
       }
-    }
-
-    if (emissive) {
-      // An emissive edit can re-light arbitrarily far away; refresh the whole window.
-      return { x: 0, y: 0, w: this.width, h: this.height };
     }
 
     if (maxCx < 0) return { x: 0, y: 0, w: 0, h: 0 };

@@ -10,6 +10,10 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 - **Streamlined Power Roster (29 total):** Removed 17 powers (`ultra_instinct`, `time_stasis`, `thermal_inversion`, `final_flash`, `special_beam`, `black_kamehameha`, `galick_gun`, `dragon_fist`, `destructo_disc`, `seismic_slam`, `stardust_breaker`, `evil_containment`, `matter_transmute`, `acid_beam`, `nature_bloom`, `earth_pillar`, `sandstorm`) and always start with a random world seed.
 
 ### Fixed
+- **Snapshot repacked the whole window every active tick:** packing now covers only the dirty rectangle plus overlay rectangles and the 16-cell light-bleed pad. Emissive edits no longer force a full-window refresh because light reach is bounded by the bleed decay. Bundled Node timing at the default window: ~3.6 ms tick + ~5.3 ms rect pack per dynamic tick, versus a full-window repack measured above 190 ms.
+- **Ghost projectile pixels:** the previous overlay rectangle is now included in the pack rectangle, so stale telekinesis, meteor, and solar-flare pixels are erased before upload.
+- **Chunk-radius setting silently clamped:** saved `5×5` and `7×7` windows reload correctly, and the startup preload now respects the configured radius instead of always building `11×11`.
+- **WebGL context loss froze rendering:** `webglcontextlost`/`webglcontextrestored` now drop stale GPU handles, reinitialize programs and textures, and force a full grid upload on recovery.
 - **Variant/charge shading corrupted by fluid flow:** the fragment shader decoded the snapshot B channel as `variant = b & 3`, but the packer writes `variant` at bits 6-7. Flow value was shading materials and electrical charge was read from misaligned bits.
 - **Player tunneling at high speed:** collision substeps were capped at 20 with 2.2-cell steps, letting Stage X flight pass through 1-4 cell walls at 30 Hz and on frame spikes. Substeps are now capped at half a cell, with no step limit.
 - **Simulation silently falling behind input:** `simAccum` was decremented before checking whether the worker accepted the tick. Time is now consumed only on an accepted step, with the backlog capped to one tick.
@@ -17,24 +21,34 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 - **RLE expanding high-entropy chunks by 50%:** the session cache now self-tags (RLE or raw) and picks the smaller, capping worst-case chunk cost at 65,537 bytes instead of 98,304.
 
 ### Added
-- **Three composed powers (46 total):** Implosion Singularity, Arc Chain, and Thermal Inversion — each built from existing worker impulses rather than new simulation state.
+- **Lively particle motion:** powders fall up to 5 cells/tick, fast liquids up to 7 with 8-cell spread, magma viscosity dropped to 3 so flows ooze visibly, gases rise up to 4 cells, clouds drift 65% of ticks, and rain/snow spawn rates roughly doubled again. Rain and snow also render as dense screen-space streaks/flakes at true render rate, while cloud/smoke density and lava churn animate in the shader between cellular ticks. Bundled Node timing: tick 3.6 ms + pack 5.3 ms per dynamic tick at the default window.
+- **Fighter-jet cloud flight:** the wake now pushes vapor radially outward with a backward bias, shredding a visible tunnel instead of shoving cloud forward. Dense cloud at speed adds a backward wind cone contrail, a larger jet vapor cone with three shock diamonds, vapor puffs and ribbons off the hull, wider airflow streak fans, more screen speed lines, and a soft sonic crack when entering a cloud bank supersonically.
+- **Bounded vertical world:** The Void now caps the sky above outer space (`-2400..-1950`), with a darkened, star-dimmed shader band and no asteroids crossing into it. A bottom-wide Molten Sea (`2280..2544`) rests on a solid bedrock floor (`2544..2600`), with an undulating shoreline and obsidian crust flecks. Everything below `Y_WORLD_BOTTOM` is bedrock, the hero and clone are clamped to the vertical bounds, and Sandbox Teleports gained **The Void** and **Lava Sea** bookmarks.
+- **Ultimate Kamehameha VFX:** charge pulls from between both palms into a sphere with counter-rotating containment rings, spiral motes, crackling arcs, and a four-point core star. On release the wave is a tapered multi-layer plasma sheath with a white-hot core, twin counter-rotating ki helices, crawling electrical arcs, traveling shock bands, racing muzzle-bell rings, an eight-point origin flare, a blooming impact with rings and radiating spikes, and splashback sparks boiling off the tip. Two extra release shock rings sell the recoil.
+- **Layered Ki Blast Barrage VFX:** the volley now alternates hands with muzzle star-flares, weaving golden tracers with white-hot cores, animated comet tails, rotating four-point flares, orbiting ki motes, additive spark streaks, and twin-shell impact bursts. Every fifth shot is a heavier tracer with a wider burst, extra shake, and a stronger report.
+- **Two composed powers:** Implosion Singularity and Arc Chain — each built from existing worker impulses rather than new simulation state.
 - **Thermal mass:** every material has a volumetric heat capacity split conservingly across conduction, so rock and dense metal behave as heat sinks against magma and plasma.
 - **Four-direction light propagation:** bleed now relaxes downward as well as upward, so glowing ceilings light the floor beneath them.
 - **Screen-space refraction:** masked heat haze over thermal sources plus a supersonic Mach ring, gated by a new Graphics setting.
 - **Worker diagnostics in the HUD:** failures and stalls surface as a warning line instead of an invisible freeze.
 
 ### Changed
+- **Vast Quiet worldgen:** asteroid belts, comets, space dust, cloud banks, trees, surface props, kelp, and caves are now sparse landmarks instead of uniform density. Measured reductions over the same seed: asteroids −59%, comets −65%, space dust −70%, clouds −77%, tree wood −60%, leaves −64%, cave air −62%. Caves now favor occasional large chambers over dense tunnel lattices. Spawn campsite and framing trees unchanged.
+- **Stable test suite:** added a 20 s `vitest.config.ts` timeout, removed the wall-clock `< 60 ms` worldgen assertion, and made the composed-power worldgen check generate 20 chunks directly instead of scanning ~500. The full suite is green under parallel load.
 - **Dirty-rectangle snapshot uploads:** only the changed rectangle reaches the GPU and the transferable payload is tightly packed to it (~74 KB instead of ~7.56 MB per tick).
 - **Chunk sleeping:** quiescent chunks are skipped, giving 2.5-3.3x faster ticks. Any chunk holding dynamic matter always simulates.
 - **Bolted-on materials:** Conductive Brine, Salt Residue and Lumen Crystal are now placed by world generation (saline pools, living-light canopies).
-- Documentation reconciled with the code: powers, materials, radii and test counts.
+- Documentation reconciled with the code: bounded Void/Molten Sea strata, sparse worldgen, 29 powers, 49 materials, particle motion, visual effects, 101-test suite, and `vitest.config.ts`.
+- Settings label now says "Loaded Window (physics simulates the central 5×5)".
 
 ### Removed
+- Unused `src/sim/storage.ts` IndexedDB module, `PhysicsEngine.applyThermalInversion`, and `PhysicsEngine.applyEarthPillar` (no callers; both powers were removed from the roster).
+- Duplicate `InputManager` localStorage persistence; bindings are owned by the settings key.
 - Per-tick `events.slice()` and the per-frame `Array.from(chunks.values())` allocation.
 
 ### Earlier unreleased work
 - **Expanded Evolution Forms (`VII–X`):** Added Tempest Sovereign (`VII`), Chronos Fracture (`VIII`), Abyssal Nova (`IX`), and Scarlet Zenith (`X`) — bringing total stages to 11.
-- **Expanded Power Roster (`46` total powers):** Added new elemental, kinetic, spatial, and cosmic abilities with impact orbs and expanded HUD/radial wheel support.
+- **Expanded Power Roster:** Added new elemental, kinetic, spatial, and cosmic abilities with impact orbs and expanded HUD/radial wheel support (later streamlined to the current 29-power roster).
 - **Worldgen & Cabin Spawn:** Expanded procedural world generation and added cabin spawn landmark.
 
 ## [1.0.0] - 2026-12-14

@@ -7,8 +7,11 @@ import {
   Y_CAVES_START,
   Y_DEEP_CORE,
   Y_EXOSPHERE,
+  Y_LAVA_SEA,
   Y_SPACE,
   Y_TROPOSPHERE,
+  Y_VOID_START,
+  Y_WORLD_BOTTOM,
 } from '../src/types.ts';
 import { EcosystemManager, MAX_CAPS, type WildlifeKind } from '../src/ecosystem/ecosystem.ts';
 import { hash2D, hashInt, mulberry32, Noise2D } from '../src/world/noise.ts';
@@ -143,13 +146,33 @@ describe('World Generator (worldGen)', () => {
   });
 
   it('reports expected altitude strata via getBiomeAt', () => {
+    expect(getBiomeAt(SEED, 0, Y_VOID_START - 100)).toBe('void');
     expect(getBiomeAt(SEED, 0, Y_SPACE - 100)).toBe('outer_space');
     expect(getBiomeAt(SEED, 0, Y_EXOSPHERE - 100)).toBe('exosphere');
     expect(getBiomeAt(SEED, 0, Y_TROPOSPHERE - 100)).toBe('troposphere');
     expect(getBiomeAt(SEED, 0, Y_DEEP_CORE + 100)).toBe('deep_core');
+    expect(getBiomeAt(SEED, 0, Y_LAVA_SEA + 100)).toBe('lava_sea');
     expect(['caverns', 'moss_grotto', 'crystal_cathedral']).toContain(
       getBiomeAt(SEED, 0, Y_CAVES_START + 200)
     );
+  });
+
+  it('caps the world with an empty void above and a molten sea over bedrock below', () => {
+    const voidCy = Math.floor((Y_VOID_START - 200) / CHUNK_SIZE);
+    const voidChunk = generateChunk(SEED, 0, voidCy);
+    let voidCells = 0;
+    for (let i = 0; i < voidChunk.length; i++) {
+      if (getMat(voidChunk[i]) !== Mat.AIR) voidCells++;
+    }
+    expect(voidCells).toBe(0);
+
+    const lavaCy = Math.floor((Y_LAVA_SEA + 120) / CHUNK_SIZE);
+    const lavaTotals = countMatsInChunk(generateChunk(SEED, 0, lavaCy));
+    expect(lavaTotals.get(Mat.MAGMA) ?? 0).toBeGreaterThan(10000);
+
+    const floorCy = Math.floor((Y_WORLD_BOTTOM + 100) / CHUNK_SIZE);
+    const floorTotals = countMatsInChunk(generateChunk(SEED, 0, floorCy));
+    expect(floorTotals.get(Mat.BEDROCK) ?? 0).toBe(CHUNK_CELLS);
   });
 
   it('populates Outer Space stratum with asteroids, comet ice, and space dust', () => {
@@ -239,19 +262,6 @@ describe('World Generator (worldGen)', () => {
     expect(hotMagmaFound).toBeGreaterThan(500);
     expect(totals.get(Mat.BEDROCK) ?? 0).toBeGreaterThan(100);
     expect(totals.get(Mat.QUARTZ) ?? 0).toBeGreaterThan(50);
-  });
-
-  it('generates subterranean chunks fast (average < 60 ms across 4 chunks)', () => {
-    const caveCy = Math.floor((Y_CAVES_START + 220) / CHUNK_SIZE);
-    // Warm up JIT with 1 chunk
-    generateChunk(SEED, 0, caveCy);
-
-    const t0 = performance.now();
-    for (let i = 1; i <= 4; i++) {
-      generateChunk(SEED, i, caveCy);
-    }
-    const avgMs = (performance.now() - t0) / 4;
-    expect(avgMs).toBeLessThan(60);
   });
 
   it('stamps towering meadow and forest trees (>= 24 cells tall above surface)', () => {

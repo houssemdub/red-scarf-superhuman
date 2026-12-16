@@ -5,6 +5,8 @@ import {
   Y_EXOSPHERE,
   Y_SPACE,
   Y_TROPOSPHERE,
+  Y_VOID_START,
+  Y_WORLD_TOP,
   type WeatherType,
 } from '../types.ts';
 
@@ -60,6 +62,8 @@ const float Y_EXOSPHERE = ${Y_EXOSPHERE.toFixed(1)};
 const float Y_TROPOSPHERE = ${Y_TROPOSPHERE.toFixed(1)};
 const float Y_CAVES_START = ${Y_CAVES_START.toFixed(1)};
 const float Y_DEEP_CORE = ${Y_DEEP_CORE.toFixed(1)};
+const float Y_VOID_START = ${Y_VOID_START.toFixed(1)};
+const float Y_WORLD_TOP = ${Y_WORLD_TOP.toFixed(1)};
 
 float hash21(vec2 p) {
   p = fract(p * vec2(234.34, 435.345));
@@ -173,6 +177,16 @@ vec3 computeSkyAndSpace(vec2 worldPos, float screenYNorm, out float dayFactor) {
       float twinkle2 = 0.7 + 0.3 * sin(u_timeSec * 2.5 + r2 * 40.0);
       col += vec3(0.75, 0.85, 1.0) * smoothstep(0.12, 0.02, d2) * twinkle2 * starVis * 0.65;
     }
+  }
+
+  // The Void: silent, near-black band above outer space, with faint violet ribbons.
+  float voidT = 1.0 - smoothstep(Y_WORLD_TOP, Y_VOID_START, worldPos.y);
+  if (voidT > 0.001) {
+    vec3 voidBg = vec3(0.004, 0.003, 0.014);
+    col = mix(col, voidBg, voidT * 0.88);
+    float ribbon = valueNoise(worldPos * 0.0014 + vec2(-5.7, 3.9));
+    col += vec3(0.07, 0.026, 0.16) * smoothstep(0.58, 0.95, ribbon) * voidT * 0.45;
+    col *= 1.0 - voidT * 0.22;
   }
 
   return col;
@@ -317,7 +331,10 @@ void main() {
   // Gases (Steam 17, Cloud 18, Natural Gas 21, Smoke 22) soft blend over sky
   else if (stateKind == 4) {
     float alpha = (matId == 18) ? 0.82 : (matId == 17 ? 0.58 : (matId == 22 ? 0.65 : 0.42));
-    col = mix(backdrop, col, alpha);
+    // Slow advected density so clouds, smoke, and steam billow between simulation ticks.
+    float drift = valueNoise(worldPos * 0.055 + vec2(u_timeSec * 0.55, -u_timeSec * 0.18));
+    alpha *= 0.82 + 0.18 * drift;
+    col = mix(backdrop, col * (0.92 + 0.16 * drift), alpha);
   }
   // Fire (23) animated flame core
   else if (matId == 23) {
@@ -327,7 +344,8 @@ void main() {
   }
   // Magma (19) & Molten metals (12, 35, 37, 39) convective heat pulse
   else if (matId == 19 || matId == 12 || matId == 35 || matId == 37 || matId == 39) {
-    float pulse = 0.75 + 0.25 * sin(u_timeSec * 3.5 + worldPos.x * 0.14 - worldPos.y * 0.11);
+    float churn = valueNoise(worldPos * 0.05 + vec2(u_timeSec * 0.4, -u_timeSec * 0.27));
+    float pulse = 0.66 + 0.34 * sin(u_timeSec * 5.2 + worldPos.x * 0.14 - worldPos.y * 0.11 + churn * 4.0);
     col = mix(col * 0.85, col * 1.25 + vec3(0.25, 0.1, 0.0), pulse);
     glow += col * emissive * (0.85 + 0.35 * pulse);
   }
@@ -413,6 +431,8 @@ export class WebGLRenderer {
 
   private width = 1;
   private height = 1;
+  private contextLost = false;
+  private fullUploadPending = false;
 
   // WebGL2 resources
   private vao: WebGLVertexArrayObject | null = null;
@@ -468,10 +488,52 @@ export class WebGLRenderer {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     this.initWebGL2();
     if (!this.gl) {
       this.initFallback2D();
     }
+  }
+
+  private onContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.contextLost = true;
+  };
+
+  private onContextRestored = (): void => {
+    this.contextLost = false;
+    // Every GPU handle from the lost context is invalid. Drop them so the next upload
+    // re-sends the full snapshot instead of texSubImage2D into a dead texture.
+    this.vao = null;
+    this.worldProg = null;
+    this.blurProg = null;
+    this.compositeProg = null;
+    this.gridTex = null;
+    this.matLutTex = null;
+    this.gridTexW = 0;
+    this.gridTexH = 0;
+    this.fboW = 0;
+    this.fboH = 0;
+    this.sceneFbo = null;
+    this.sceneTex = null;
+    this.emissiveTex = null;
+    this.bloomFboA = null;
+    this.bloomTexA = null;
+    this.bloomFboB = null;
+    this.bloomTexB = null;
+    this.gl = null;
+    this.fullUploadPending = true;
+    this.initWebGL2();
+  };
+
+  /** True after a context restore, so the caller re-sends the whole snapshot texture. */
+  public needsFullGridUpload(): boolean {
+    return this.fullUploadPending;
+  }
+
+  public markFullGridUploaded(): void {
+    this.fullUploadPending = false;
   }
 
   private initWebGL2(): void {
@@ -660,7 +722,7 @@ export class WebGLRenderer {
     this.height = ch;
     if (this.canvas.width !== cw) this.canvas.width = cw;
     if (this.canvas.height !== ch) this.canvas.height = ch;
-    if (this.gl) {
+    if (this.gl && !this.contextLost) {
       this.rebuildFBOs(cw, ch);
     }
   }
@@ -676,6 +738,7 @@ export class WebGLRenderer {
     height: number,
     rect?: { x: number; y: number; w: number; h: number }
   ): void {
+    if (this.contextLost) return;
     if (this.gl && this.gridTex) {
       const gl = this.gl;
       gl.bindTexture(gl.TEXTURE_2D, this.gridTex);
@@ -773,6 +836,7 @@ export class WebGLRenderer {
   }
 
   public render(params: WebGLRenderParams): void {
+    if (this.contextLost) return;
     const gl = this.gl;
     if (gl && this.worldProg && this.blurProg && this.compositeProg && this.vao && this.gridTex && this.matLutTex) {
       this.renderWebGL2(gl, params);

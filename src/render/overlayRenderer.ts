@@ -55,6 +55,10 @@ const FISH_FRAMES: readonly (readonly string[])[] = [
   ['..h#', '####'],
 ];
 
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -138,7 +142,7 @@ export interface OverlayParticleVFX {
   size: number;
   alpha: number;
   color: string;
-  kind?: 'spark' | 'dust' | 'ice' | 'wind' | 'debris' | 'ember' | 'blink';
+  kind?: 'spark' | 'dust' | 'ice' | 'wind' | 'debris' | 'ember' | 'blink' | 'ki';
 }
 
 export interface OverlayVFX {
@@ -241,7 +245,29 @@ export interface OverlayVFX {
     vy: number;
     radius: number;
     color: string;
+    age: number;
+    seed: number;
+    heavy: boolean;
   }>;
+  kiMuzzles?: ReadonlyArray<{
+    x: number;
+    y: number;
+    angle: number;
+    radius: number;
+    age: number;
+    maxAge: number;
+    seed: number;
+  }>;
+  kiImpacts?: ReadonlyArray<{
+    x: number;
+    y: number;
+    radius: number;
+    age: number;
+    maxAge: number;
+    seed: number;
+    heavy: boolean;
+  }>;
+  kiSparks?: ReadonlyArray<OverlayParticleVFX>;
   friezaOrbs?: ReadonlyArray<{
     x: number;
     y: number;
@@ -288,6 +314,7 @@ export interface OverlayActorView {
   meditating?: boolean;
   stage: EvolutionStage;
   powerOutput: number;
+  cloudDensity?: number;
   transformCharge?: number;
   transformBurstTimer?: number;
   rig: OverlayRigView;
@@ -460,8 +487,14 @@ export class OverlayRenderer {
     if (vfx?.discs) {
       for (const disc of vfx.discs) this.drawDiscVFX(ctx, disc, timeSec);
     }
+    if (vfx?.kiMuzzles) {
+      for (const mz of vfx.kiMuzzles) this.drawKiMuzzleVFX(ctx, mz, timeSec);
+    }
     if (vfx?.kiBlasts) {
-      for (const kb of vfx.kiBlasts) this.drawKiBlastVFX(ctx, kb);
+      for (const kb of vfx.kiBlasts) this.drawKiBlastVFX(ctx, kb, timeSec);
+    }
+    if (vfx?.kiImpacts) {
+      for (const im of vfx.kiImpacts) this.drawKiImpactVFX(ctx, im, timeSec);
     }
     if (vfx?.friezaOrbs) {
       for (const orb of vfx.friezaOrbs) this.drawFriezaSupernovaVFX(ctx, orb, timeSec);
@@ -519,10 +552,11 @@ export class OverlayRenderer {
     ctx.save();
 
     // Crisp 1px pixel airflow streaks streaming behind the hero and scarf
-    const offsets = [-4.0, -1.5, 2.0, 4.5];
+    const cloud = p.cloudDensity ?? 0;
+    const offsets = cloud > 0.05 ? [-8.0, -4.0, -1.5, 2.0, 4.5, 8.0] : [-4.0, -1.5, 2.0, 4.5];
     for (let k = 0; k < offsets.length; k++) {
       const off = offsets[k];
-      const baseAlpha = (k === 1 || k === 2 ? 0.44 : 0.28) * intensity;
+      const baseAlpha = (k === 1 || k === 2 || (cloud > 0.05 && (k === 2 || k === 3)) ? 0.44 : 0.28) * intensity * (1 + cloud * 0.7);
 
       for (let i = 1; i < trail.length; i++) {
         const s0 = trail[i - 1];
@@ -568,6 +602,7 @@ export class OverlayRenderer {
 
   private drawHeroAirVortexAndMachCone(ctx: CanvasRenderingContext2D, state: OverlayRenderState): void {
     const p = state.player;
+    const timeSec = state.timeSec;
     const speed = p.speed;
     if (speed < 85 && !state.vfx?.machCone?.active) return;
 
@@ -606,28 +641,73 @@ export class OverlayRenderer {
       drawPixelLine(ctx, sx2, sy2, ex2, ey2, 1, streakDim);
     }
 
-    // Supersonic Mach Vapor Cone when exceeding high velocity
-    if (intensity > 0.35 || state.vfx?.machCone?.active) {
+    // Supersonic Mach vapor cone + cloud-shredding contrail when crossing cloud banks
+    const cloud = p.cloudDensity ?? 0;
+    if (intensity > 0.35 || state.vfx?.machCone?.active || (cloud > 0.04 && speed > 160)) {
       const angle = Math.atan2(dirY, dirX);
-      const coneAlpha = Math.min(0.58, (intensity - 0.25) * 0.8);
-      const coneLen = 16 + intensity * 15;
-      const coneHalf = 8 + intensity * 7;
+      const coneAlpha = Math.min(0.72, (intensity - 0.25) * 0.8 + cloud * 0.38);
+      const coneLen = 16 + intensity * 15 + cloud * 26;
+      const coneHalf = 8 + intensity * 7 + cloud * 10;
 
       ctx.translate(head.x + dirX * 3.5, head.y + dirY * 3.5);
       ctx.rotate(angle);
 
-      const grad = ctx.createLinearGradient(5, 0, -coneLen, 0);
-      grad.addColorStop(0, `rgba(255, 255, 255, ${(coneAlpha * 0.88).toFixed(3)})`);
-      grad.addColorStop(0.55, `rgba(215, 238, 255, ${(coneAlpha * 0.36).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(215, 238, 255, 0)');
+      if (intensity > 0.35 || state.vfx?.machCone?.active) {
+        const grad = ctx.createLinearGradient(5, 0, -coneLen, 0);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${(coneAlpha * 0.88).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(215, 238, 255, ${(coneAlpha * 0.36).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(215, 238, 255, 0)');
 
-      ctx.beginPath();
-      ctx.moveTo(5, 0);
-      ctx.lineTo(-coneLen, -coneHalf);
-      ctx.quadraticCurveTo(-coneLen * 0.68, 0, -coneLen, coneHalf);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-coneLen, -coneHalf);
+        ctx.quadraticCurveTo(-coneLen * 0.68, 0, -coneLen, coneHalf);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // Classic jet shock diamonds riding the cone axis
+        const diamondAlpha = Math.min(0.65, 0.22 + intensity * 0.28 + cloud * 0.2);
+        for (let d = 0; d < 3; d++) {
+          const dx = -coneLen * (0.26 + d * 0.22);
+          const dr = coneHalf * (0.34 - d * 0.07);
+          ctx.fillStyle = `rgba(255, 255, 255, ${(diamondAlpha * (1 - d * 0.22)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(dx, 0, dr * 0.42, dr, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Torn cloud vapor: puffs and ribbons streaming off the hull
+      if (cloud > 0.04 && speed > 160) {
+        ctx.globalCompositeOperation = 'source-over';
+        for (let i = 0; i < 16; i++) {
+          const prog = (timeSec * 1.8 + i / 16) % 1;
+          const px = -prog * (30 + cloud * 70);
+          const spread = (0.4 + prog) * (4 + cloud * 10);
+          const py = Math.sin(i * 2.4 + timeSec * 5) * spread;
+          const rr = (0.8 + prog * 3.2) * (0.6 + cloud);
+          const alpha = (1 - prog) * (0.08 + cloud * 0.22);
+          ctx.fillStyle = `rgba(236, 246, 255, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, rr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        for (let side = -1; side <= 1; side += 2) {
+          ctx.strokeStyle = `rgba(240, 250, 255, ${(0.18 + cloud * 0.38).toFixed(3)})`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          for (let i = 0; i <= 10; i++) {
+            const t = i / 10;
+            const px = -t * coneLen * 1.9;
+            const py = side * (coneHalf * 0.55 + t * (4 + cloud * 10)) + Math.sin(t * 9 + timeSec * 8) * 2.2;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+      }
     }
 
     ctx.restore();
@@ -1959,6 +2039,9 @@ export class OverlayRenderer {
     if (vfx.particles) {
       this.drawParticles(ctx, vfx.particles);
     }
+    if (vfx.kiSparks) {
+      this.drawParticles(ctx, vfx.kiSparks);
+    }
   }
 
   private drawBeamVFX(ctx: CanvasRenderingContext2D, beam: OverlayBeamVFX, timeSec: number): void {
@@ -2012,79 +2095,204 @@ export class OverlayRenderer {
         ctx.stroke();
       }
     } else {
-      // Colossal DBZ Charged Energy Beam Wave (Kamehameha / Final Flash)
+      // Ultimate Charged Beam Wave: layered sheath, tapered plasma, helical ki, crawling arcs,
+      // traveling shock bands, muzzle bell and a blooming impact.
       const ux = dx / len;
       const uy = dy / len;
       const nx = -uy;
       const ny = ux;
+      const angle = Math.atan2(dy, dx);
+      const coreColor = beam.coreColor ?? '#ffffff';
+      const segs = Math.max(16, Math.min(72, Math.floor(len / 8)));
+      const halfAt = (u: number): number =>
+        w * (0.5 + 0.36 * Math.exp(-u * 3.2)) * (1 + 0.05 * Math.sin(u * 24 - timeSec * 20));
 
-      // Outer ki aura halo
-      ctx.strokeStyle = beam.color;
-      ctx.globalAlpha = beam.alpha * 0.28;
-      ctx.lineWidth = w * 2.8;
-      ctx.beginPath();
-      ctx.moveTo(beam.x0, beam.y0);
-      ctx.lineTo(beam.x1, beam.y1);
-      ctx.stroke();
-
-      // Main mid-glow plasma column
-      ctx.globalAlpha = beam.alpha * 0.78;
-      ctx.lineWidth = w * 1.4;
-      ctx.beginPath();
-      ctx.moveTo(beam.x0, beam.y0);
-      ctx.lineTo(beam.x1, beam.y1);
-      ctx.stroke();
-
-      // Blinding white-hot core
-      ctx.strokeStyle = beam.coreColor ?? '#ffffff';
-      ctx.globalAlpha = beam.alpha;
-      ctx.lineWidth = w * 0.62;
-      ctx.beginPath();
-      ctx.moveTo(beam.x0, beam.y0);
-      ctx.lineTo(beam.x1, beam.y1);
-      ctx.stroke();
-
-      // Twin spiraling DBZ ki helix ribbons along the shaft
-      const segs = Math.max(12, Math.min(48, Math.floor(len / 9)));
-      for (const phase of [0, Math.PI]) {
-        ctx.strokeStyle = phase === 0 ? '#ffffff' : beam.color;
-        ctx.globalAlpha = beam.alpha * 0.85;
-        ctx.lineWidth = Math.max(1.2, w * 0.22);
+      // 1. Soft outer atmosphere: three nested halos
+      for (const [wm, a] of [[4.6, 0.1], [3.0, 0.16], [1.9, 0.28]] as const) {
+        ctx.strokeStyle = beam.color;
+        ctx.globalAlpha = beam.alpha * a;
+        ctx.lineWidth = w * wm;
         ctx.beginPath();
-        for (let i = 0; i <= segs; i++) {
-          const t = i / segs;
-          const amp = w * 0.92 * Math.sin(t * 20 - timeSec * 36 + phase);
-          const px = beam.x0 + dx * t + nx * amp;
-          const py = beam.y0 + dy * t + ny * amp;
+        ctx.moveTo(beam.x0, beam.y0);
+        ctx.lineTo(beam.x1, beam.y1);
+        ctx.stroke();
+      }
+
+      // 2. Tapered plasma sheath
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const off = halfAt(u) * 1.25 + w * 0.12 * Math.sin(u * 17 - timeSec * 16);
+        const px = beam.x0 + dx * u + nx * off;
+        const py = beam.y0 + dy * u + ny * off;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      for (let i = segs; i >= 0; i--) {
+        const u = i / segs;
+        const off = halfAt(u) * 1.25 + w * 0.12 * Math.sin(u * 17 - timeSec * 16);
+        ctx.lineTo(beam.x0 + dx * u - nx * off, beam.y0 + dy * u - ny * off);
+      }
+      ctx.closePath();
+      ctx.fillStyle = beam.color;
+      ctx.globalAlpha = beam.alpha * 0.42;
+      ctx.fill();
+
+      // 3. Bright inner column
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const off = halfAt(u) * 0.8;
+        const px = beam.x0 + dx * u + nx * off;
+        const py = beam.y0 + dy * u + ny * off;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      for (let i = segs; i >= 0; i--) {
+        const u = i / segs;
+        const off = halfAt(u) * 0.8;
+        ctx.lineTo(beam.x0 + dx * u - nx * off, beam.y0 + dy * u - ny * off);
+      }
+      ctx.closePath();
+      ctx.fillStyle = coreColor;
+      ctx.globalAlpha = beam.alpha * 0.42;
+      ctx.fill();
+
+      // 4. Blinding white-hot core
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const off = halfAt(u) * 0.34;
+        const px = beam.x0 + dx * u + nx * off;
+        const py = beam.y0 + dy * u + ny * off;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      for (let i = segs; i >= 0; i--) {
+        const u = i / segs;
+        const off = halfAt(u) * 0.34;
+        ctx.lineTo(beam.x0 + dx * u - nx * off, beam.y0 + dy * u - ny * off);
+      }
+      ctx.closePath();
+      ctx.fillStyle = coreColor;
+      ctx.globalAlpha = beam.alpha * 0.95;
+      ctx.fill();
+
+      // 5. Twin counter-rotating ki helices, with a colored under-glow
+      const helixSegs = Math.max(14, Math.min(56, Math.floor(len / 9)));
+      for (const phase of [0, Math.PI]) {
+        for (const pass of [0, 1]) {
+          ctx.strokeStyle = pass === 0 ? beam.color : '#ffffff';
+          ctx.globalAlpha = beam.alpha * (pass === 0 ? 0.38 : 0.82);
+          ctx.lineWidth = Math.max(1.1, w * (pass === 0 ? 0.3 : 0.15));
+          ctx.beginPath();
+          for (let i = 0; i <= helixSegs; i++) {
+            const u = i / helixSegs;
+            const amp = halfAt(u) * 1.02 * Math.sin(u * 22 - timeSec * 34 + phase);
+            const px = beam.x0 + dx * u + nx * amp;
+            const py = beam.y0 + dy * u + ny * amp;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+      }
+
+      // 6. Energy bands traveling down the barrel
+      for (let k = 0; k < 5; k++) {
+        const u = (timeSec * 2.0 + k * 0.2) % 1;
+        if (u > 0.94) continue;
+        const half = halfAt(u) * 1.05;
+        const cx = beam.x0 + dx * u;
+        const cy = beam.y0 + dy * u;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = beam.alpha * (1 - u) * 0.55;
+        ctx.lineWidth = Math.max(1, w * 0.16);
+        ctx.beginPath();
+        ctx.moveTo(cx - nx * half, cy - ny * half);
+        ctx.lineTo(cx + nx * half, cy + ny * half);
+        ctx.stroke();
+      }
+
+      // 7. Crackling arcs crawling along the shaft
+      for (let arcIdx = 0; arcIdx < 3; arcIdx++) {
+        const tick = Math.floor(timeSec * 30) + arcIdx * 17;
+        ctx.strokeStyle = arcIdx === 0 ? '#ffffff' : beam.color;
+        ctx.globalAlpha = beam.alpha * 0.5;
+        ctx.lineWidth = Math.max(0.8, w * 0.09);
+        ctx.beginPath();
+        for (let i = 0; i <= 14; i++) {
+          const u = i / 14;
+          const env = Math.sin(u * Math.PI);
+          const jitter = Math.sin(tick * 1.7 + i * 8.3 + arcIdx * 2.1) * (0.35 + 0.9 * env);
+          const px = beam.x0 + dx * u + nx * halfAt(u) * jitter;
+          const py = beam.y0 + dy * u + ny * halfAt(u) * jitter;
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
         ctx.stroke();
       }
 
-      // Shock rings pulsing down the beam barrel
-      for (let rIdx = 0; rIdx < 3; rIdx++) {
-        const rt = ((timeSec * 3.8 + rIdx * 0.33) % 1) * 0.72;
-        const rx = beam.x0 + dx * rt;
-        const ry = beam.y0 + dy * rt;
-        ctx.strokeStyle = '#ffffff';
-        ctx.globalAlpha = beam.alpha * (1 - rt) * 0.85;
-        ctx.lineWidth = 1.6;
+      // 8. Muzzle bell: rings racing out of the hands
+      for (let k = 0; k < 3; k++) {
+        const u = (timeSec * 2.6 + k / 3) % 1;
+        const dist = w * (0.4 + u * 3.0);
+        const cx = beam.x0 + ux * dist;
+        const cy = beam.y0 + uy * dist;
+        const rad = w * (0.9 + u * 2.1);
+        ctx.strokeStyle = k === 0 ? '#ffffff' : beam.color;
+        ctx.globalAlpha = beam.alpha * (1 - u) * 0.5;
+        ctx.lineWidth = Math.max(1, w * 0.14);
         ctx.beginPath();
-        ctx.ellipse(rx, ry, w * 0.45, w * 1.25, Math.atan2(dy, dx), 0, Math.PI * 2);
+        ctx.ellipse(cx, cy, w * 0.16, rad, angle, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Colossal origin ki sphere flare
-      const flare = ctx.createRadialGradient(beam.x0, beam.y0, 0.5, beam.x0, beam.y0, w * 2.4);
+      // 9. Origin flare + eight-point star
+      const flare = ctx.createRadialGradient(beam.x0, beam.y0, 0.5, beam.x0, beam.y0, w * 4.4);
       flare.addColorStop(0, '#ffffff');
-      flare.addColorStop(0.38, beam.color);
+      flare.addColorStop(0.32, coreColor);
+      flare.addColorStop(0.62, beam.color);
       flare.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = beam.alpha;
       ctx.fillStyle = flare;
       ctx.beginPath();
-      ctx.arc(beam.x0, beam.y0, w * 2.4, 0, Math.PI * 2);
+      ctx.arc(beam.x0, beam.y0, w * 4.4, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = beam.alpha * 0.6;
+      ctx.lineWidth = Math.max(0.8, w * 0.1);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4 + timeSec * 1.4;
+        const lenK = w * (1.5 + 0.75 * Math.sin(timeSec * 26 + k * 1.7));
+        ctx.moveTo(beam.x0 + Math.cos(a) * w * 0.5, beam.y0 + Math.sin(a) * w * 0.5);
+        ctx.lineTo(beam.x0 + Math.cos(a) * lenK, beam.y0 + Math.sin(a) * lenK);
+      }
+      ctx.stroke();
+
+      // 10. Impact bloom: rings and eight radiating spikes
+      for (let k = 0; k < 2; k++) {
+        ctx.strokeStyle = k === 0 ? '#ffffff' : beam.color;
+        ctx.globalAlpha = beam.alpha * (0.55 - k * 0.2);
+        ctx.lineWidth = Math.max(1, w * (0.18 - k * 0.06));
+        ctx.beginPath();
+        ctx.arc(beam.x1, beam.y1, w * (1.35 + k * 1.15) * (1 + 0.06 * Math.sin(timeSec * 50 + k)), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = beam.alpha * 0.78;
+      ctx.lineWidth = Math.max(0.9, w * 0.12);
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4 + timeSec * 2.1;
+        const lenK = w * (1.6 + 0.8 * Math.sin(timeSec * 31 + k * 2.3));
+        ctx.moveTo(beam.x1 + Math.cos(a) * w * 0.4, beam.y1 + Math.sin(a) * w * 0.4);
+        ctx.lineTo(beam.x1 + Math.cos(a) * lenK, beam.y1 + Math.sin(a) * lenK);
+      }
+      ctx.stroke();
     }
 
     // Impact thermal flare at endpoint
@@ -2135,6 +2343,61 @@ export class OverlayRenderer {
       ctx.lineTo(sphere.x + Math.cos(a + 0.25) * r * 0.6, sphere.y + Math.sin(a + 0.25) * r * 0.6);
       ctx.stroke();
     }
+
+    // Counter-rotating orbital containment rings
+    for (let ring = 0; ring < 3; ring++) {
+      const rr = r * (1.35 + ring * 0.55);
+      const spin = timeSec * (1.6 + ring * 0.7) * (ring % 2 === 0 ? 1 : -1);
+      ctx.strokeStyle = ring === 1 ? '#ffffff' : col;
+      ctx.globalAlpha = 0.3 * sphere.charge;
+      ctx.lineWidth = Math.max(0.7, 0.9 - ring * 0.15);
+      ctx.beginPath();
+      ctx.ellipse(sphere.x, sphere.y, rr, rr * (0.42 + ring * 0.08), spin, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Spiral motes drawn into the core
+    for (let i = 0; i < 7; i++) {
+      const a = timeSec * 3.4 + i * 0.897;
+      const d = r * (2.4 - ((timeSec * 1.6 + i * 0.13) % 1) * 1.9);
+      ctx.fillStyle = i % 3 === 0 ? '#ffffff' : col;
+      ctx.globalAlpha = 0.85 * sphere.charge;
+      ctx.beginPath();
+      ctx.arc(sphere.x + Math.cos(a) * d, sphere.y + Math.sin(a) * d, 0.8 + (i % 2) * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Short crackling discharge arcs around the growing orb
+    for (let arcIdx = 0; arcIdx < 2; arcIdx++) {
+      const tick = Math.floor(timeSec * 26) + arcIdx * 19;
+      ctx.strokeStyle = arcIdx === 0 ? col : '#ffffff';
+      ctx.globalAlpha = 0.55 * sphere.charge;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      for (let i = 0; i <= 8; i++) {
+        const u = i / 8;
+        const a = timeSec * 2.6 + arcIdx * Math.PI + u * 2.2;
+        const d = r * (2.2 - u * 1.5) + Math.sin(tick * 1.9 + i * 7.1 + arcIdx) * r * 0.3;
+        const px = sphere.x + Math.cos(a) * d;
+        const py = sphere.y + Math.sin(a) * d;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Four-point core star
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.6 * sphere.charge;
+    ctx.lineWidth = Math.max(0.8, r * 0.06);
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 + timeSec * 1.8;
+      const lenK = r * (1.25 + 0.3 * Math.sin(timeSec * 30 + k * 1.9));
+      ctx.moveTo(sphere.x + Math.cos(a) * r * 0.25, sphere.y + Math.sin(a) * r * 0.25);
+      ctx.lineTo(sphere.x + Math.cos(a) * lenK, sphere.y + Math.sin(a) * lenK);
+    }
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -2526,39 +2789,218 @@ export class OverlayRenderer {
 
   private drawKiBlastVFX(
     ctx: CanvasRenderingContext2D,
-    kb: NonNullable<OverlayVFX['kiBlasts']>[number]
+    kb: NonNullable<OverlayVFX['kiBlasts']>[number],
+    timeSec: number
   ): void {
     const spd = Math.hypot(kb.vx, kb.vy) || 1;
     const angle = Math.atan2(kb.vy / spd, kb.vx / spd);
-    const r = kb.radius;
+    const phase = (kb.seed % 997) * 0.017;
+    const t = timeSec + phase;
+    const pulse = 0.88 + 0.14 * Math.sin(t * 38) + 0.05 * Math.sin(t * 77);
+    const r = kb.radius * pulse * (kb.heavy ? 1.15 : 1);
+    const tailLen = r * (5.2 + Math.min(4, spd / 220));
+    const wave = Math.sin(t * 26) * r * 0.55;
 
     ctx.save();
     ctx.translate(kb.x, kb.y);
     ctx.rotate(angle);
     ctx.globalCompositeOperation = 'lighter';
 
-    // Golden ki comet tail
-    const tailGrad = ctx.createLinearGradient(r * 0.8, 0, -r * 6.5, 0);
-    tailGrad.addColorStop(0, 'rgba(255, 255, 235, 0.98)');
-    tailGrad.addColorStop(0.28, 'rgba(255, 215, 64, 0.85)');
-    tailGrad.addColorStop(1, 'rgba(255, 160, 20, 0)');
-    ctx.fillStyle = tailGrad;
+    // Soft outer aura
+    const aura = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 3.2);
+    aura.addColorStop(0, 'rgba(255, 244, 190, 0.34)');
+    aura.addColorStop(0.45, 'rgba(255, 206, 64, 0.16)');
+    aura.addColorStop(1, 'rgba(255, 150, 20, 0)');
+    ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.quadraticCurveTo(0, -r * 0.9, -r * 6.5, 0);
-    ctx.quadraticCurveTo(0, r * 0.9, r, 0);
+    ctx.arc(0, 0, r * 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Layered comet tail: amber sheath around a white-hot core
+    const outer = ctx.createLinearGradient(r, 0, -tailLen, 0);
+    outer.addColorStop(0, 'rgba(255, 224, 110, 0.92)');
+    outer.addColorStop(0.35, 'rgba(255, 190, 52, 0.55)');
+    outer.addColorStop(1, 'rgba(255, 140, 10, 0)');
+    ctx.fillStyle = outer;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.9, 0);
+    ctx.quadraticCurveTo(r * 0.1, -r * 0.85 + wave * 0.35, -tailLen, wave);
+    ctx.quadraticCurveTo(r * 0.1, r * 0.85 + wave * 0.35, r * 0.9, 0);
     ctx.closePath();
     ctx.fill();
 
-    // Bright glowing ki sphere head
-    const headGrad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, r * 1.6);
-    headGrad.addColorStop(0, '#ffffff');
-    headGrad.addColorStop(0.45, kb.color);
-    headGrad.addColorStop(1, 'rgba(255, 190, 40, 0)');
-    ctx.fillStyle = headGrad;
+    const inner = ctx.createLinearGradient(r * 0.8, 0, -tailLen * 0.52, 0);
+    inner.addColorStop(0, 'rgba(255, 255, 245, 0.95)');
+    inner.addColorStop(0.5, 'rgba(255, 240, 150, 0.55)');
+    inner.addColorStop(1, 'rgba(255, 210, 80, 0)');
+    ctx.fillStyle = inner;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 1.6, 0, Math.PI * 2);
+    ctx.moveTo(r * 0.85, 0);
+    ctx.quadraticCurveTo(0, -r * 0.34, -tailLen * 0.52, wave * 0.55);
+    ctx.quadraticCurveTo(0, r * 0.34, r * 0.85, 0);
+    ctx.closePath();
     ctx.fill();
+
+    // Leading pressure cap
+    ctx.strokeStyle = `rgba(255, 255, 235, ${0.55 * pulse})`;
+    ctx.lineWidth = Math.max(0.6, r * 0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.55, -0.9, 0.9);
+    ctx.stroke();
+
+    // White-hot head
+    const head = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.8);
+    head.addColorStop(0, '#ffffff');
+    head.addColorStop(0.35, '#fff8d0');
+    head.addColorStop(0.62, kb.color);
+    head.addColorStop(1, 'rgba(255, 170, 20, 0)');
+    ctx.fillStyle = head;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating four-point flare
+    const flare = r * (kb.heavy ? 3.4 : 2.3);
+    ctx.strokeStyle = `rgba(255, 255, 230, ${0.32 + 0.12 * Math.sin(t * 30)})`;
+    ctx.lineWidth = Math.max(0.5, r * 0.1);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI * 0.25 + t * 0.6 + (k * Math.PI) / 2;
+      ctx.moveTo(Math.cos(a) * r * 0.8, Math.sin(a) * r * 0.8);
+      ctx.lineTo(Math.cos(a) * flare, Math.sin(a) * flare);
+    }
+    ctx.stroke();
+
+    // Orbiting ki motes
+    for (let k = 0; k < 3; k++) {
+      const a = t * 7 + (k * Math.PI * 2) / 3;
+      const d = r * (1.15 + 0.25 * Math.sin(t * 13 + k));
+      const mote = r * 0.17 * (kb.heavy ? 1.4 : 1);
+      ctx.fillStyle = k === 0 ? '#fff9cf' : '#ffd24a';
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * d, Math.sin(a) * d, mote, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (kb.heavy) {
+      ctx.strokeStyle = `rgba(255, 246, 190, ${0.35 * pulse})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawKiMuzzleVFX(
+    ctx: CanvasRenderingContext2D,
+    mz: NonNullable<OverlayVFX['kiMuzzles']>[number],
+    timeSec: number
+  ): void {
+    const k = clamp01(mz.age / Math.max(0.001, mz.maxAge));
+    const fade = (1 - k) * (1 - k);
+    if (fade <= 0.01) return;
+    const t = timeSec + (mz.seed % 251) * 0.01;
+    const r = mz.radius * (0.55 + k * 1.1);
+
+    ctx.save();
+    ctx.translate(mz.x, mz.y);
+    ctx.rotate(mz.angle);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = fade;
+
+    // Forward burst flash
+    const flash = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2.2);
+    flash.addColorStop(0, 'rgba(255, 255, 240, 0.95)');
+    flash.addColorStop(0.35, 'rgba(255, 236, 140, 0.7)');
+    flash.addColorStop(1, 'rgba(255, 170, 30, 0)');
+    ctx.fillStyle = flash;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Six-ray star, biased forward
+    ctx.strokeStyle = 'rgba(255, 250, 220, 0.9)';
+    ctx.lineWidth = Math.max(0.6, r * 0.12);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + t * 2.2;
+      const len = r * (i % 2 === 0 ? 1.9 : 1.05);
+      ctx.moveTo(Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    }
+    ctx.stroke();
+
+    // Expanding muzzle ring
+    ctx.strokeStyle = `rgba(255, 240, 170, ${0.65 * fade})`;
+    ctx.lineWidth = Math.max(0.6, r * 0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (0.9 + k * 1.7), -1.15, 1.15);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawKiImpactVFX(
+    ctx: CanvasRenderingContext2D,
+    im: NonNullable<OverlayVFX['kiImpacts']>[number],
+    timeSec: number
+  ): void {
+    const k = clamp01(im.age / Math.max(0.001, im.maxAge));
+    const fade = 1 - k;
+    if (fade <= 0.01) return;
+    const t = timeSec + (im.seed % 313) * 0.013;
+    const r = im.radius * (0.7 + k * (im.heavy ? 3.4 : 2.7));
+
+    ctx.save();
+    ctx.translate(im.x, im.y);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Hot core flash, collapsing as the shell expands
+    const core = im.radius * (0.55 + fade * 0.9) * (im.heavy ? 1.25 : 1);
+    const flash = ctx.createRadialGradient(0, 0, 0, 0, 0, core * 2.2);
+    flash.addColorStop(0, `rgba(255, 255, 250, ${0.95 * fade * fade})`);
+    flash.addColorStop(0.4, `rgba(255, 236, 140, ${0.7 * fade * fade})`);
+    flash.addColorStop(1, 'rgba(255, 150, 20, 0)');
+    ctx.fillStyle = flash;
+    ctx.beginPath();
+    ctx.arc(0, 0, core * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Twin shock shells
+    ctx.lineWidth = Math.max(0.7, im.radius * 0.16 * fade);
+    ctx.strokeStyle = `rgba(255, 250, 220, ${0.8 * fade})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 200, 80, ${0.45 * fade})`;
+    ctx.lineWidth = Math.max(0.6, im.radius * 0.1 * fade);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Radial ki spikes
+    const rays = im.heavy ? 14 : 10;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(0.6, im.radius * 0.12);
+    for (let i = 0; i < rays; i++) {
+      const a = (i / rays) * Math.PI * 2 + t * 0.9;
+      const len = r * (0.35 + 0.45 * ((i * 37 + (im.seed & 15)) % 7) / 7);
+      ctx.strokeStyle = i % 3 === 0 ? `rgba(255, 255, 255, ${0.7 * fade})` : `rgba(255, 205, 90, ${0.55 * fade})`;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r * 0.12, Math.sin(a) * r * 0.12);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      ctx.stroke();
+    }
+
+    if (im.heavy) {
+      ctx.strokeStyle = `rgba(255, 246, 190, ${0.35 * fade})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -2801,7 +3243,18 @@ export class OverlayRenderer {
       if (pt.alpha <= 0.01) continue;
       ctx.globalAlpha = Math.max(0, Math.min(1, pt.alpha));
       ctx.fillStyle = pt.color;
-      if (pt.kind === 'spark' || pt.kind === 'wind') {
+      if (pt.kind === 'ki') {
+        // Additive golden spark streaks for ki volleys.
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = pt.color;
+        ctx.lineWidth = Math.max(0.6, pt.size);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.lineTo(pt.x - (pt.vx ?? 0) * 0.055, pt.y - (pt.vy ?? 0) * 0.055);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+      } else if (pt.kind === 'spark' || pt.kind === 'wind') {
         ctx.strokeStyle = pt.color;
         ctx.lineWidth = Math.max(0.6, pt.size * 0.6);
         ctx.beginPath();
@@ -3019,6 +3472,29 @@ export class OverlayRenderer {
       ctx.fillStyle = mistGrad;
       ctx.fillRect(0, 0, w, h * 0.42);
 
+      // Screen-space rain streaks stay at true 60 fps even when the cellular tick lags.
+      const streakCount = isStorm ? 160 : 100;
+      const fallSpeed = isStorm ? 1780 : 1260;
+      const fr = (n: number): number => {
+        const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+        return v - Math.floor(v);
+      };
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 1.15;
+      for (let i = 0; i < streakCount; i++) {
+        const r1 = fr(i + 1);
+        const r2 = fr(i + 41.3);
+        const y = (((r2 + (timeSec * fallSpeed) / (h + 120)) % 1) * (h + 120)) - 60;
+        const x = r1 * (w + 220) - 110 - y * 0.16 + Math.sin(timeSec * 0.9 + i) * 5;
+        const len = (isStorm ? 24 : 15) + fr(i + 7.7) * (isStorm ? 18 : 12);
+        const alpha = (isStorm ? 0.3 : 0.2) * (0.55 + 0.45 * fr(i + 13.1));
+        ctx.strokeStyle = `rgba(198, 222, 255, ${alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + len * 0.16, y + len);
+        ctx.stroke();
+      }
+
       // Faint drifting atmospheric wind mist bands during storm
       if (isStorm) {
         ctx.fillStyle = 'rgba(175, 200, 228, 0.032)';
@@ -3039,6 +3515,22 @@ export class OverlayRenderer {
       frostGrad.addColorStop(1, 'rgba(215, 236, 255, 0)');
       ctx.fillStyle = frostGrad;
       ctx.fillRect(0, 0, w, h * 0.35);
+
+      // Screen-space drifting flakes for dense, smooth 60 fps snowfall.
+      const fr = (n: number): number => {
+        const v = Math.sin(n * 91.7 + 47.3) * 24634.6345;
+        return v - Math.floor(v);
+      };
+      for (let i = 0; i < 72; i++) {
+        const r1 = fr(i + 1);
+        const r2 = fr(i + 19.7);
+        const speed = 70 + fr(i + 31.1) * 90;
+        const y = (((r2 + (timeSec * speed) / (h + 90)) % 1) * (h + 90)) - 45;
+        const x = r1 * w + Math.sin(timeSec * (0.6 + fr(i + 5.3)) + i) * 16;
+        const size = 1 + fr(i + 11.9) * 1.6;
+        ctx.fillStyle = `rgba(232, 246, 255, ${0.28 + fr(i + 3.3) * 0.42})`;
+        ctx.fillRect(x, y, size, size);
+      }
     }
 
     ctx.restore();
@@ -3061,7 +3553,7 @@ export class OverlayRenderer {
     ctx.strokeStyle = player.stage > 0 ? stageMeta.secondaryColor : '#ffffff';
     ctx.lineCap = 'round';
 
-    const lines = 22;
+    const lines = 22 + Math.round((player.cloudDensity ?? 0) * 26);
     for (let i = 0; i < lines; i++) {
       const a = (i / lines) * Math.PI * 2 + Math.sin(Math.floor(timeSec * 24) + i * 3.7) * 0.08;
       const inner = maxR * (0.64 + ((i * 19) % 10) * 0.024);

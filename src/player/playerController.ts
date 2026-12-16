@@ -100,6 +100,8 @@ export interface PlayerState {
   ambientTempC: number;
   timeInSpace: number;
   peakSpeed: number;
+  /** 0..1 density of cloud/steam/smoke cells around the hero while flying fast. */
+  cloudDensity: number;
 }
 
 const BASE_GRAVITY = 460;
@@ -230,6 +232,7 @@ export class PlayerController {
   private chargeCueTimer = 0;
   private wasInLiquid = false;
   private wasSupersonic = false;
+  private wasInCloud = false;
   private chargeTriggeredAscend = false;
   private meditateTime = 0;
 
@@ -273,6 +276,7 @@ export class PlayerController {
       ambientTempC: 20,
       timeInSpace: 0,
       peakSpeed: 0,
+      cloudDensity: 0,
     };
     this.rig = new IKRig();
     this.scarf = new VerletScarf(spawnX, spawnY - 2.6);
@@ -482,6 +486,23 @@ export class PlayerController {
     if (world.isSolid(rightX, midY1) || world.isSolid(rightX, midY2)) return 1;
     if (world.isSolid(leftX, midY1) || world.isSolid(leftX, midY2)) return -1;
     return 0;
+  }
+
+  /** Fraction of cloud/steam/smoke cells in a coarse hull around the hero. */
+  private sampleCloudDensity(world: WorldGridView, cx: number, cy: number): number {
+    let score = 0;
+    let samples = 0;
+    const step = 4;
+    const reach = 14;
+    for (let dy = -reach; dy <= reach; dy += step) {
+      for (let dx = -reach; dx <= reach; dx += step) {
+        const mat = world.getMat(Math.round(cx + dx), Math.round(cy + dy));
+        samples++;
+        if (mat === Mat.CLOUD) score += 1;
+        else if (mat === Mat.STEAM || mat === Mat.SMOKE) score += 0.45;
+      }
+    }
+    return samples > 0 ? score / samples : 0;
   }
 
   private sampleLiquid(world: WorldGridView, cx: number, cy: number): { inLiquid: boolean; depth: number } {
@@ -1215,6 +1236,23 @@ export class PlayerController {
     s.supersonic = s.speed >= MACH_THRESHOLD;
     s.machConeActive = s.supersonic && s.flying;
 
+    // Cloud density around the hull drives vapor-cone intensity and cloud shredding.
+    const sampledCloud = s.speed > 120 ? this.sampleCloudDensity(world, s.x, s.y - 8) : 0;
+    s.cloudDensity += (sampledCloud - s.cloudDensity) * 0.28;
+    if (s.cloudDensity < 0.004) s.cloudDensity = 0;
+    const inCloud = s.cloudDensity > 0.06;
+    if (inCloud && !this.wasInCloud && s.speed >= MACH_THRESHOLD) {
+      audioCues.push({
+        kind: 'sonic_boom',
+        intensity: clamp(0.35 + s.cloudDensity * 0.35, 0.35, 0.7),
+        x: s.x,
+        y: s.y,
+        stage: s.evolutionStage,
+      });
+      shake = Math.max(shake, 0.18);
+    }
+    this.wasInCloud = inCloud;
+
     if (s.supersonic && !this.wasSupersonic) {
       audioCues.push({
         kind: 'sonic_boom',
@@ -1238,17 +1276,33 @@ export class PlayerController {
 
     if (s.speed > 95) {
       this.wakeEmitTimer += safeDt;
-      if (this.wakeEmitTimer >= 0.045) {
+      const wakeInterval = inCloud ? 0.022 : 0.045;
+      if (this.wakeEmitTimer >= wakeInterval) {
         this.wakeEmitTimer = 0;
+        const cloudBoost = 1 + s.cloudDensity * 1.6;
         commands.push({
           type: 'wake',
           x: s.x,
           y: s.y,
           vx: s.vx,
           vy: s.vy,
-          radius: 10 + clamp(s.speed / 45, 0, 22) + s.evolutionStage * 3,
-          power: clamp(s.speed / 280, 0.2, 1.4) * (0.4 + powerNorm * 0.7),
+          radius: (10 + clamp(s.speed / 45, 0, 22) + s.evolutionStage * 3) * cloudBoost,
+          power: clamp(s.speed / 280, 0.2, 1.4) * (0.4 + powerNorm * 0.7) * cloudBoost,
         });
+        // Dense cloud at speed: blast the vapor backward into a tearing contrail.
+        if (inCloud && s.speed > 180) {
+          const inv = 1 / (s.speed || 1);
+          commands.push({
+            type: 'wind_cone',
+            x: s.x,
+            y: s.y,
+            dirX: -s.vx * inv,
+            dirY: -s.vy * inv,
+            range: 80 + s.cloudDensity * 120,
+            spread: 0.95,
+            power: 0.6 + s.cloudDensity * 1.4,
+          });
+        }
       }
     }
 

@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 
 import { CHUNK_SHIFT } from './cell.ts';
-import { ChunkManager, getSpiralChunkOrder } from './chunkManager.ts';
+import { ChunkManager, getSpiralChunkOrder, type SnapshotRect } from './chunkManager.ts';
 import { PhysicsEngine } from './physicsStep.ts';
 import type {
   SimEvent,
@@ -64,41 +64,45 @@ function ensureFrameBuffer(width: number, height: number): void {
   }
 }
 
+function unionRect(a: SnapshotRect | null, b: SnapshotRect | null): SnapshotRect | null {
+  const aValid = a !== null && a.w > 0 && a.h > 0;
+  const bValid = b !== null && b.w > 0 && b.h > 0;
+  if (!aValid) return bValid ? b : null;
+  if (!bValid) return a;
+  const x0 = Math.min(a!.x, b!.x);
+  const y0 = Math.min(a!.y, b!.y);
+  const x1 = Math.max(a!.x + a!.w, b!.x + b!.w);
+  const y1 = Math.max(a!.y + a!.h, b!.y + b!.h);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
 function emitFrameSnapshot(timeOfDay: number, events: SimEvent[]): void {
   const { originX, originY, width, height } = chunks.getOrigin();
   ensureFrameBuffer(width, height);
 
-  chunks.packSnapshot(frameBuf, timeOfDay);
-  const overlayRect = physics.overlaySnapshot(frameBuf, originX, originY, width, height);
-
-  // Union of cells changed by physics, painted by overlays now, and painted last frame.
-  const rects = [chunks.getDirtyRect(), overlayRect, lastOverlayRect];
-  let x0 = width;
-  let y0 = height;
-  let x1 = 0;
-  let y1 = 0;
-  for (const r of rects) {
-    if (!r || r.w <= 0 || r.h <= 0) continue;
-    if (r.x < x0) x0 = r.x;
-    if (r.y < y0) y0 = r.y;
-    if (r.x + r.w > x1) x1 = r.x + r.w;
-    if (r.y + r.h > y1) y1 = r.y + r.h;
-  }
-  const hasRect = x1 > x0 && y1 > y0;
+  // Bounds of the overlay cells about to be painted. The pack rectangle must cover both
+  // the new overlay and the previous one so stale projectile pixels are erased.
+  const overlayBounds = physics.overlaySnapshot(frameBuf, originX, originY, width, height, false);
+  const packRect = unionRect(overlayBounds, lastOverlayRect);
+  chunks.packSnapshot(frameBuf, timeOfDay, packRect ?? undefined);
+  const overlayRect = physics.overlaySnapshot(frameBuf, originX, originY, width, height, true);
   lastOverlayRect = overlayRect;
+
+  const dirty = chunks.getDirtyRect();
+  const hasRect = dirty.w > 0 && dirty.h > 0;
 
   let buffer: ArrayBuffer | null = null;
   let dirtyW = 0;
   let dirtyH = 0;
   if (hasRect) {
-    dirtyW = x1 - x0;
-    dirtyH = y1 - y0;
+    dirtyW = dirty.w;
+    dirtyH = dirty.h;
     const needed = dirtyW * dirtyH * 4;
     buffer = acquireBuffer(needed);
     const dst = new Uint8Array(buffer);
     // Copy the rect out row by row so the transfer is tight (no full-window payload).
     for (let row = 0; row < dirtyH; row++) {
-      const srcStart = ((y0 + row) * width + x0) << 2;
+      const srcStart = ((dirty.y + row) * width + dirty.x) << 2;
       dst.set(frameBuf.subarray(srcStart, srcStart + (dirtyW << 2)), row * dirtyW * 4);
     }
   }
@@ -110,8 +114,8 @@ function emitFrameSnapshot(timeOfDay: number, events: SimEvent[]): void {
     originY,
     width,
     height,
-    dirtyX: hasRect ? x0 : 0,
-    dirtyY: hasRect ? y0 : 0,
+    dirtyX: hasRect ? dirty.x : 0,
+    dirtyY: hasRect ? dirty.y : 0,
     dirtyW,
     dirtyH,
     tick: physics.tick,
@@ -190,8 +194,7 @@ function startPreload(centerX: number, centerY: number, radiusOverride?: 1 | 2 |
   lastPreloadY = centerY;
 
   const win = chunks.beginCenterWindow(centerX, centerY);
-  const targetRadius: 1 | 2 | 3 | 4 | 5 =
-    radiusOverride ?? (Math.max(chunks.getRadius(), 5) as 1 | 2 | 3 | 4 | 5);
+  const targetRadius: 1 | 2 | 3 | 4 | 5 = radiusOverride ?? chunks.getRadius();
   preloadQueue = getSpiralChunkOrder(win.centerCx, win.centerCy, targetRadius);
   preloadIndex = 0;
   preloadCenterCx = win.centerCx;
@@ -255,7 +258,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       chunks.setBorderChunks(worldBorderChunks);
       physics = new PhysicsEngine(chunks, cmd.structuralCollapse);
       recycledBuffers.length = 0;
-      startPreload(cmd.centerX, cmd.centerY, 5);
+      startPreload(cmd.centerX, cmd.centerY, cmd.chunkRadius);
       break;
     }
 
@@ -280,7 +283,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       }
       physics.structuralCollapse = cmd.structuralCollapse;
       if (radiusChanged && preloadActive) {
-        startPreload(lastPreloadX, lastPreloadY, preloadRadius === 5 ? 5 : cmd.chunkRadius);
+        startPreload(lastPreloadX, lastPreloadY);
       }
       break;
     }
@@ -288,7 +291,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
     case 'reset_world': {
       chunks.setSeed(cmd.seed);
       physics.resetState();
-      startPreload(cmd.centerX, cmd.centerY, 5);
+      startPreload(cmd.centerX, cmd.centerY);
       break;
     }
 

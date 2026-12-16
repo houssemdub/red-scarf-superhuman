@@ -5,7 +5,6 @@ import {
   type KeyBindings,
 } from '../types.ts';
 
-const STORAGE_KEY = 'red-scarf-controls-v1';
 const DOUBLE_TAP_WINDOW_MS = 260;
 
 const ALL_ACTIONS: readonly ActionName[] = [
@@ -96,11 +95,6 @@ export function formatKeyLabel(key: string): string {
   return norm.length === 1 ? norm.toUpperCase() : norm;
 }
 
-interface StoredControls {
-  preset: ControlPreset;
-  bindings: KeyBindings;
-}
-
 export class InputManager {
   private preset: ControlPreset = 'zqsd';
   private bindings: KeyBindings = { ...PRESET_KEY_LABELS.zqsd };
@@ -136,10 +130,7 @@ export class InputManager {
   private attached = false;
   private rebindCallback: ((key: string) => void) | null = null;
 
-  constructor(initialPreset?: ControlPreset, initialBindings?: Partial<KeyBindings>, loadPersisted = true) {
-    if (loadPersisted) {
-      this.loadFromStorage();
-    }
+  constructor(initialPreset?: ControlPreset, initialBindings?: Partial<KeyBindings>, _loadPersisted = true) {
     if (initialPreset) {
       this.preset = initialPreset;
       this.bindings = { ...PRESET_KEY_LABELS[initialPreset] };
@@ -169,42 +160,6 @@ export class InputManager {
     }
   }
 
-  private loadFromStorage(): void {
-    if (typeof localStorage === 'undefined') return;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<StoredControls>;
-      if (parsed.preset === 'zqsd' || parsed.preset === 'wasd' || parsed.preset === 'arrows') {
-        this.preset = parsed.preset;
-        this.bindings = { ...PRESET_KEY_LABELS[parsed.preset] };
-      }
-      if (parsed.bindings && typeof parsed.bindings === 'object') {
-        for (const action of ALL_ACTIONS) {
-          const k = parsed.bindings[action];
-          if (typeof k === 'string' && k.length > 0) {
-            this.bindings[action] = normalizeKeyName(k);
-          }
-        }
-      }
-    } catch {
-      // Ignore malformed localStorage entries
-    }
-  }
-
-  private persistToStorage(): void {
-    if (typeof localStorage === 'undefined') return;
-    try {
-      const payload: StoredControls = {
-        preset: this.preset,
-        bindings: { ...this.bindings },
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota / private-mode storage errors
-    }
-  }
-
   public getPreset(): ControlPreset {
     return this.preset;
   }
@@ -217,28 +172,25 @@ export class InputManager {
     return this.bindings[action];
   }
 
-  public setPreset(preset: ControlPreset, persist = true): void {
+  public setPreset(preset: ControlPreset, _persist = true): void {
     this.preset = preset;
     this.bindings = { ...PRESET_KEY_LABELS[preset] };
     this.rebuildReverseMap();
     this.clearTransientStates();
-    if (persist) this.persistToStorage();
   }
 
-  public rebind(action: ActionName, key: string, persist = true): void {
+  public rebind(action: ActionName, key: string, _persist = true): void {
     const normalized = normalizeKeyName(key);
     this.bindings[action] = normalized;
     this.rebuildReverseMap();
     this.clearTransientStates();
-    if (persist) this.persistToStorage();
   }
 
-  public applyBindings(preset: ControlPreset, bindings: KeyBindings, persist = true): void {
+  public applyBindings(preset: ControlPreset, bindings: KeyBindings, _persist = true): void {
     this.preset = preset;
     this.bindings = { ...bindings };
     this.rebuildReverseMap();
     this.clearTransientStates();
-    if (persist) this.persistToStorage();
   }
 
   public captureNextKey(callback: (key: string) => void): void {

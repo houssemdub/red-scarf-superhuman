@@ -130,7 +130,7 @@ export type ActiveVFX =
       alpha: number;
       color: string;
       stage: EvolutionStage;
-    }
+    }
   | {
       kind: 'solar_charge';
       x: number;
@@ -186,6 +186,40 @@ export type ActiveVFX =
       vy: number;
       radius: number;
       color: string;
+      age: number;
+      seed: number;
+      heavy: boolean;
+    }
+  | {
+      kind: 'ki_muzzle';
+      x: number;
+      y: number;
+      angle: number;
+      radius: number;
+      age: number;
+      maxAge: number;
+      seed: number;
+    }
+  | {
+      kind: 'ki_impact';
+      x: number;
+      y: number;
+      radius: number;
+      age: number;
+      maxAge: number;
+      seed: number;
+      heavy: boolean;
+    }
+  | {
+      kind: 'ki_spark';
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      size: number;
+      alpha: number;
+      color: string;
+      seed: number;
     }
   | {
       kind: 'frieza_orb';
@@ -207,7 +241,7 @@ export type PowerAudioCueKind =
   | 'blink_dash'
   | 'gravity_well'
   | 'aura_toggle'
-  | 'lightning_strike'
+  | 'lightning_strike'
   | 'solar_charge'
   | 'solar_flare'
   | 'void_rift'
@@ -410,7 +444,10 @@ export class PowerSystem {
   private meteors: Array<{ x: number; y: number; vx: number; vy: number; radius: number; targetY: number; powerMult: number; stage: EvolutionStage; age: number }> = [];
   private discs: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerMult: number; stage: EvolutionStage; age: number }> = [];
   private spiritBombs: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerMult: number; stage: EvolutionStage; age: number }> = [];
-  private kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerMult: number; stage: EvolutionStage; age: number }> = [];
+  private kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerMult: number; stage: EvolutionStage; age: number; seed: number; heavy: boolean }> = [];
+  private kiMuzzles: Array<{ x: number; y: number; angle: number; radius: number; age: number; maxAge: number; seed: number }> = [];
+  private kiImpacts: Array<{ x: number; y: number; radius: number; age: number; maxAge: number; seed: number; heavy: boolean }> = [];
+  private kiSparks: Array<{ x: number; y: number; vx: number; vy: number; size: number; age: number; maxAge: number; color: string; seed: number }> = [];
   private friezaOrbs: Array<{ x: number; y: number; vx: number; vy: number; radius: number; powerScale: number; stage: EvolutionStage; age: number }> = [];
   private loopCueTimer = 0;
   /** Cadence for the Thermal Inversion pulse, independent of the shared loop cue timer. */
@@ -433,6 +470,30 @@ export class PowerSystem {
     this.wheel.selectedPower = id;
     const idx = POWER_LIST.findIndex((p) => p.id === id);
     if (idx >= 0) this.wheel.hoveredIndex = idx;
+  }
+
+  private spawnBarrageBurst(x: number, y: number, radius: number, seed: number, heavy: boolean): void {
+    this.kiImpacts.push({ x, y, radius, age: 0, maxAge: heavy ? 0.42 : 0.3, seed, heavy });
+    if (this.kiImpacts.length > 16) this.kiImpacts.shift();
+
+    const count = heavy ? 14 : 9;
+    const base = ((seed >>> 8) % 628) / 100;
+    for (let i = 0; i < count; i++) {
+      const a = base + (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const sp = (heavy ? 120 : 90) + Math.random() * (heavy ? 190 : 140);
+      this.kiSparks.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 45,
+        size: 0.9 + Math.random() * 1.1,
+        age: 0,
+        maxAge: 0.25 + Math.random() * 0.35,
+        color: i % 4 === 0 ? '#ffffff' : i % 4 === 1 ? '#fff6c8' : i % 4 === 2 ? '#ffd24a' : '#ff8a1f',
+        seed,
+      });
+    }
+    if (this.kiSparks.length > 180) this.kiSparks.splice(0, this.kiSparks.length - 180);
   }
 
   /**
@@ -854,6 +915,11 @@ export class PowerSystem {
         // 2. Charged Energy Beam Waves (Kamehameha / Final Flash / Galick Gun / Special Beam Cannon / Rosé)
         case 'energy_beam': {
           const beamCfg = { color: stage >= 2 ? stageMeta.auraColor : '#3bc8ff', rangeMult: 1.0, widthMult: 1.0, chargeRate: 0.85 };
+          // Cupped two-hand stance: charge and fire from between both palms.
+          const palmA = pose.hands[0] ?? { x: handX, y: handY };
+          const palmB = pose.hands[1] ?? palmA;
+          const castX = (palmA.x + palmB.x) * 0.5;
+          const castY = (palmA.y + palmB.y) * 0.5;
 
           if (leftDown) {
             this.isChargingBeam = true;
@@ -862,8 +928,8 @@ export class PowerSystem {
             castingDualHand = true;
             this.beamCharge = clamp(this.beamCharge + safeDt * (beamCfg.chargeRate + stage * 0.18), 0, 1);
 
-            const orbX = handX + dirX * (4 + this.beamCharge * 3.5);
-            const orbY = handY + dirY * (4 + this.beamCharge * 3.5);
+            const orbX = castX + dirX * (4 + this.beamCharge * 3.5);
+            const orbY = castY + dirY * (4 + this.beamCharge * 3.5);
 
             vfx.push({
               kind: 'energy_charge',
@@ -908,15 +974,17 @@ export class PowerSystem {
 
             const range = (210 + powerNorm * 300 + stage * 75) * (0.62 + charge * 0.65) * beamCfg.rangeMult;
             const width = (6 + charge * 15 + stage * 4) * (0.55 + powerNorm * 0.75) * beamCfg.widthMult;
-            const endX = handX + dirX * range;
-            const endY = handY + dirY * range;
+            const endX = castX + dirX * range;
+            const endY = castY + dirY * range;
 
-            commands.push({ type: 'beam', x0: handX, y0: handY, x1: endX, y1: endY, width, power: powerMult * (0.7 + charge * 1.15), stage });
-            commands.push({ type: 'ray_heat', x0: handX, y0: handY, x1: endX, y1: endY, power: powerMult * (0.85 + charge * 1.15), stage });
-            commands.push({ type: 'shockwave', x: handX + dirX * 10, y: handY + dirY * 10, radius: 14 + charge * 16, power: powerMult * 0.65, heat: true, stage });
+            commands.push({ type: 'beam', x0: castX, y0: castY, x1: endX, y1: endY, width, power: powerMult * (0.7 + charge * 1.15), stage });
+            commands.push({ type: 'ray_heat', x0: castX, y0: castY, x1: endX, y1: endY, power: powerMult * (0.85 + charge * 1.15), stage });
+            commands.push({ type: 'shockwave', x: castX + dirX * 10, y: castY + dirY * 10, radius: 14 + charge * 16, power: powerMult * 0.65, heat: true, stage });
 
-            this.beams.push({ x0: handX, y0: handY, x1: endX, y1: endY, width, power: powerMult * charge, stage, color: beamCfg.color, age: 0, maxAge: 0.56 + charge * 0.34 });
-            vfx.push({ kind: 'shockwave_ring', x: handX + dirX * 8, y: handY + dirY * 8, radius: 4, maxRadius: 24 + charge * 26, alpha: 0.9, color: beamCfg.color, heat: false });
+            this.beams.push({ x0: castX, y0: castY, x1: endX, y1: endY, width, power: powerMult * charge, stage, color: beamCfg.color, age: 0, maxAge: 0.56 + charge * 0.34 });
+            vfx.push({ kind: 'shockwave_ring', x: castX + dirX * 8, y: castY + dirY * 8, radius: 4, maxRadius: 24 + charge * 26, alpha: 0.9, color: beamCfg.color, heat: false });
+            vfx.push({ kind: 'shockwave_ring', x: castX + dirX * 10, y: castY + dirY * 10, radius: 2, maxRadius: 42 + charge * 62, alpha: 0.7, color: '#ffffff', heat: false });
+            vfx.push({ kind: 'shockwave_ring', x: endX, y: endY, radius: 3, maxRadius: 18 + charge * 30, alpha: 0.8, color: beamCfg.color, heat: true });
 
             player.applyRecoil(-dirX * (85 + charge * 145), -dirY * (85 + charge * 145));
             player.addMastery(4.0 + charge * 6.0);
@@ -1661,7 +1729,7 @@ export class PowerSystem {
               const toX = bombX - srcX;
               const toY = bombY - srcY;
               const dist = Math.hypot(toX, toY) || 1;
-              vfx.push({ kind: 'ki_blast', x: srcX, y: srcY, vx: (toX / dist) * 140, vy: (toY / dist) * 140, radius: 2.2 + (1 - phase) * 1.8, color: k % 2 === 0 ? '#8ef5ff' : '#d8fbff' });
+              vfx.push({ kind: 'ki_blast', x: srcX, y: srcY, vx: (toX / dist) * 140, vy: (toY / dist) * 140, radius: 2.2 + (1 - phase) * 1.8, color: k % 2 === 0 ? '#8ef5ff' : '#d8fbff', age: this.spiritOrbTick, seed: k * 97, heavy: false });
             }
 
             if (this.spiritBombCharge > 0.35) {
@@ -1748,21 +1816,62 @@ export class PowerSystem {
         // 36. Ki Blast Barrage
         case 'ki_blast_barrage': {
           if ((leftPressed || leftDown) && this.barrageCooldown <= 0) {
-            this.barrageCooldown = 0.065;
+            this.barrageCooldown = 0.058;
             aimingPower = true;
             castingDualHand = true;
             this.barrageIndex++;
-            const sideOff = (this.barrageIndex & 1) === 0 ? 4 : -4;
-            const spread = (((this.barrageIndex * 37) % 11) - 5) * 0.025;
-            const ca = Math.atan2(dirY, dirX) + spread;
-            const spd = 500 + powerNorm * 140;
-            const bx = handX + -dirY * sideOff + Math.cos(ca) * 6;
-            const by = handY + dirX * sideOff + Math.sin(ca) * 6;
-            this.kiBlasts.push({ x: bx, y: by, vx: Math.cos(ca) * spd, vy: Math.sin(ca) * spd, radius: 4.5 + powerNorm * 2.5, powerMult: powerMult * 0.75, stage, age: 0 });
-            vfx.push({ kind: 'shockwave_ring', x: bx, y: by, radius: 1, maxRadius: 9, alpha: 0.8, color: '#ffe34d', heat: false });
-            shake = Math.max(shake, 0.06);
-            player.addMastery(0.8);
-            audioCues.push({ kind: 'shockwave', intensity: 0.3, x: bx, y: by, stage });
+            const seed = (this.barrageIndex * 2654435761) >>> 0;
+            const heavy = (this.barrageIndex % 5) === 0;
+
+            // Alternate hands so the volley reads as a choreographed left-right rhythm.
+            const hand = pose.hands[this.barrageIndex & 1] ?? pose.hands[0];
+            const sx = hand?.x ?? handX;
+            const sy = hand?.y ?? handY;
+            const adx = input.mouseWorldX - sx;
+            const ady = input.mouseWorldY - sy;
+            const adist = Math.hypot(adx, ady);
+            let ca = adist > 2 ? Math.atan2(ady, adx) : Math.atan2(dirY, dirX);
+            // Gentle sweeping fan: alternating shots weave instead of stacking.
+            ca += Math.sin(this.barrageIndex * 0.7) * 0.035 + (((this.barrageIndex * 37) % 7) - 3) * 0.006;
+
+            const spd = (520 + powerNorm * 160) * (heavy ? 1.12 : 1);
+            const radius = (4.2 + powerNorm * 2.4) * (heavy ? 1.28 : 1);
+            const bx = sx + Math.cos(ca) * 7;
+            const by = sy + Math.sin(ca) * 7;
+
+            this.kiBlasts.push({ x: bx, y: by, vx: Math.cos(ca) * spd, vy: Math.sin(ca) * spd, radius, powerMult: powerMult * 0.75, stage, age: 0, seed, heavy });
+            if (this.kiBlasts.length > 48) this.kiBlasts.shift();
+
+            this.kiMuzzles.push({
+              x: sx,
+              y: sy,
+              angle: ca,
+              radius: 7 + powerNorm * 3 + (heavy ? 4 : 0),
+              age: 0,
+              maxAge: heavy ? 0.2 : 0.15,
+              seed,
+            });
+
+            const sparkCount = heavy ? 5 : 2;
+            for (let i = 0; i < sparkCount; i++) {
+              const a = ca + Math.PI + (i - (sparkCount - 1) * 0.5) * 0.5 + (Math.random() - 0.5) * 0.6;
+              const sp = 70 + Math.random() * (heavy ? 150 : 90);
+              this.kiSparks.push({
+                x: sx + Math.cos(ca) * 5,
+                y: sy + Math.sin(ca) * 5,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                size: 0.8 + Math.random() * 0.9,
+                age: 0,
+                maxAge: 0.18 + Math.random() * 0.22,
+                color: i % 3 === 0 ? '#fff6c8' : i % 3 === 1 ? '#ffd24a' : '#ffae33',
+                seed,
+              });
+            }
+            vfx.push({ kind: 'shockwave_ring', x: bx, y: by, radius: 1, maxRadius: heavy ? 14 : 8, alpha: 0.85, color: heavy ? '#fff6c8' : '#ffe34d', heat: false });
+            shake = Math.max(shake, heavy ? 0.11 : 0.06);
+            player.addMastery(heavy ? 1.2 : 0.8);
+            audioCues.push({ kind: 'shockwave', intensity: heavy ? 0.45 : 0.28, x: bx, y: by, stage });
           }
           break;
         }
@@ -1964,18 +2073,65 @@ export class PowerSystem {
       kb.x += kb.vx * safeDt;
       kb.y += kb.vy * safeDt;
       kb.age += safeDt;
-      vfx.push({ kind: 'ki_blast', x: kb.x, y: kb.y, vx: kb.vx, vy: kb.vy, radius: kb.radius, color: '#ffe34d' });
+      vfx.push({
+        kind: 'ki_blast',
+        x: kb.x,
+        y: kb.y,
+        vx: kb.vx,
+        vy: kb.vy,
+        radius: kb.radius,
+        color: kb.heavy ? '#fff1a8' : '#ffe34d',
+        age: kb.age,
+        seed: kb.seed,
+        heavy: kb.heavy,
+      });
       if (world.isSolid(kb.x, kb.y) || kb.age > 1.4) {
         if (world.isSolid(kb.x, kb.y)) {
           commands.push({ type: 'void_rift', x: kb.x, y: kb.y, radius: kb.radius * 1.4, power: kb.powerMult, stage: kb.stage });
           commands.push({ type: 'shockwave', x: kb.x, y: kb.y, radius: kb.radius * 3.0, power: kb.powerMult * 1.1, heat: true, stage: kb.stage });
           commands.push({ type: 'brush', x: kb.x, y: kb.y, radius: 2, mat: Mat.FIRE, shape: 'circle', density: 0.7 });
-          vfx.push({ kind: 'shockwave_ring', x: kb.x, y: kb.y, radius: 2, maxRadius: kb.radius * 4.2, alpha: 0.92, color: '#ffae33', heat: true });
-          shake = Math.max(shake, 0.22);
-          audioCues.push({ kind: 'shockwave', intensity: 0.5, x: kb.x, y: kb.y, stage: kb.stage });
+          this.spawnBarrageBurst(kb.x, kb.y, kb.radius, kb.seed, kb.heavy);
+          vfx.push({ kind: 'shockwave_ring', x: kb.x, y: kb.y, radius: 2, maxRadius: kb.radius * (kb.heavy ? 5.4 : 4.2), alpha: 0.92, color: kb.heavy ? '#fff6c8' : '#ffae33', heat: true });
+          shake = Math.max(shake, kb.heavy ? 0.3 : 0.22);
+          audioCues.push({ kind: 'shockwave', intensity: kb.heavy ? 0.65 : 0.5, x: kb.x, y: kb.y, stage: kb.stage });
         }
         this.kiBlasts.splice(i, 1);
       }
+    }
+
+    // Barrage muzzle flares, impact bursts, and lingering sparks.
+    for (let i = this.kiMuzzles.length - 1; i >= 0; i--) {
+      const mz = this.kiMuzzles[i];
+      mz.age += safeDt;
+      if (mz.age >= mz.maxAge) {
+        this.kiMuzzles.splice(i, 1);
+        continue;
+      }
+      vfx.push({ kind: 'ki_muzzle', x: mz.x, y: mz.y, angle: mz.angle, radius: mz.radius, age: mz.age, maxAge: mz.maxAge, seed: mz.seed });
+    }
+    for (let i = this.kiImpacts.length - 1; i >= 0; i--) {
+      const im = this.kiImpacts[i];
+      im.age += safeDt;
+      if (im.age >= im.maxAge) {
+        this.kiImpacts.splice(i, 1);
+        continue;
+      }
+      vfx.push({ kind: 'ki_impact', x: im.x, y: im.y, radius: im.radius, age: im.age, maxAge: im.maxAge, seed: im.seed, heavy: im.heavy });
+    }
+    for (let i = this.kiSparks.length - 1; i >= 0; i--) {
+      const sp = this.kiSparks[i];
+      sp.age += safeDt;
+      if (sp.age >= sp.maxAge) {
+        this.kiSparks.splice(i, 1);
+        continue;
+      }
+      sp.x += sp.vx * safeDt;
+      sp.y += sp.vy * safeDt;
+      const drag = Math.max(0, 1 - safeDt * 3.4);
+      sp.vx *= drag;
+      sp.vy = sp.vy * drag + 150 * safeDt;
+      const k = sp.age / sp.maxAge;
+      vfx.push({ kind: 'ki_spark', x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy, size: sp.size, alpha: (1 - k) * (1 - k), color: sp.color, seed: sp.seed });
     }
 
     // Active Frieza Supernova Death Balls: steers toward cursor ahead & detonates only on impact
@@ -2098,6 +2254,25 @@ export class PowerSystem {
           alpha: 1 - b.age / b.maxAge,
           color: b.color,
         });
+
+        // Splashback sparks boiling off the impact point while the wave sustains.
+        const spawns = Math.random() < 0.65 ? 2 : 1;
+        for (let k = 0; k < spawns; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 50 + Math.random() * 170;
+          this.kiSparks.push({
+            x: b.x1 + (Math.random() - 0.5) * b.width * 2.4,
+            y: b.y1 + (Math.random() - 0.5) * b.width * 2.4,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp - 45,
+            size: 0.7 + Math.random() * 1.0,
+            age: 0,
+            maxAge: 0.2 + Math.random() * 0.3,
+            color: k === 0 ? '#ffffff' : b.color,
+            seed: (Math.random() * 65535) | 0,
+          });
+        }
+        if (this.kiSparks.length > 180) this.kiSparks.splice(0, this.kiSparks.length - 180);
       }
     }
 

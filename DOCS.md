@@ -2,7 +2,7 @@
 
 ## Overview
 
-**Red Scarf: Superhuman** is a purely client-side 2D cellular-physics superhuman sandbox built with TypeScript, WebGL2, Web Workers, Canvas 2D pixel-art rendering, and procedural Web Audio. There are zero enemies, health bars, or forced combat loops—the focus is kinetic freedom, elemental chain reactions, and peaceful world exploration from the planetary core to zero-gravity outer space.
+**Red Scarf: Superhuman** is a purely client-side 2D cellular-physics superhuman sandbox built with TypeScript, WebGL2, Web Workers, Canvas 2D pixel-art rendering, and procedural Web Audio. There is no forced combat loop, no health bar, and no mandatory fail state—the focus is kinetic freedom, elemental chain reactions, peaceful exploration, and optional rivalry with the Blue-Scarf Clone. The playable world runs from the Void above outer space down to the Molten Sea at the planetary floor.
 
 ## Project Structure
 
@@ -46,15 +46,29 @@ Red-Scarf/
 │   │   └── settingsModal.ts    # Controls, Graphics, Simulation (border/grid/reset), Audio
 │   └── world/
 │       ├── noise.ts            # Seeded PRNG + 2D Simplex/FBM/Ridged noise
-│       └── worldGen.ts         # 5 vertical strata, biomes, caves, campsite (campfire + tent)
-└── tests/                      # Vitest unit, physics, worldgen & player suites
+│       └── worldGen.ts         # Bounded strata: Void → space → surface → caves → lava sea
+├── tests/                      # Vitest unit, physics, worldgen, player & barrage suites
+│   └── bench/perf.bench.test.ts # Opt-in RUN_BENCH=1 timing report
+├── vitest.config.ts            # CI-safe test/hook timeouts
+└── vite.config.ts              # Relative base, ES worker build
 ```
 
 ## Gameplay Systems
 
 ### Spawn & Meditation (`M`)
-- Every new world preloads an `11×11` (121-chunk) area with a Minecraft-style spiral loader (`9×9` active loaded window, central `5×5` physics) and spawns the hero in **Meditation Pose** levitating calmly above a glowing stone-ringed campfire beside an A-frame tent.
+- Every new world preloads the configured loaded window (default `11×11`, 121 chunks) with a Minecraft-style spiral loader (central `5×5` physics) and spawns the hero in **Meditation Pose** levitating calmly above a glowing stone-ringed campfire beside a two-story log cabin and an A-frame tent.
 - Pressing `M` toggles cross-legged lotus meditation on the ground or in mid-air, gaining passive Mastery (`+1.5/s`) and calming nearby wildlife.
+
+### Vast Quiet World
+The world favors negative space. Asteroid belts, cloud banks, trees, caves, kelp groves, and landmarks are placed in rare world-space slots, so long stretches of open sky, meadow, ocean, and solid rock separate each feature. Remaining caves lean toward occasional large vaults instead of dense tunnel lattices. Placement stays deterministic and seam-aligned across chunk borders; the spawn campsite and its two framing trees stay fixed.
+
+The vertical world is bounded. **The Void** caps the sky above outer space with a darkened, star-dimmed band and no asteroids. At the bottom, a wide **Molten Sea** of 1350°C lava rests on a solid bedrock floor, with an undulating shoreline and obsidian crust flecks. The protagonist cannot fly past either bound. `B` Sandbox Tools includes **The Void** and **Lava Sea** teleport bookmarks.
+
+### Particle Motion & Weather
+- Powders fall up to 5 cells/tick; fast liquids fall up to 7 and spread up to 8; magma is viscous but visibly oozes; gases rise up to 4 cells.
+- Rain and snow render as dense screen-space streaks/flakes at render rate, so weather reads at 60 fps even when the cellular tick is busy.
+- Cloud, smoke, and steam density advects in the shader between ticks; lava and molten metals churn with an animated convective pulse.
+- Flying fast through clouds parts vapor radially, shreds a backward contrail, and grows a jet-style vapor cone with shock diamonds. Entering a cloud bank supersonically adds a soft sonic crack.
 
 ### 11 Evolution Stages (`T` / `G` / `Hold C`)
 | Stage | Name | Speed / Power | Signature Visual |
@@ -72,24 +86,23 @@ Red-Scarf/
 | `X` | Scarlet Zenith | `12.2×` / `16.5×` | Radiant scarlet-gold zenith aura |
 
 ### 29 Superhuman Powers (`Tab` or `Middle Click`)
-Includes elemental, kinetic, spatial, tectonic, and cosmic abilities (plus 14 core signature powers below):
-1. **Heat Vision** (`HOLD LMB`) — Dual thermal beams that melt rock/sand into magma/glass.
-2. **Charged Beam Wave** (`HOLD & RELEASE LMB`) — Carves tunnels through terrain.
-3. **Telekinesis** (`HOLD LMB/RMB + E`) — Grip/hurl cells or compress into an exploding Meteor Core.
-4. **Cryo Breath** (`HOLD LMB`) — Freezes water to ice and magma to obsidian/basalt.
-5. **Super Breath** (`HOLD LMB`) — Zero-heat wind gust that parts water and sand.
-6. **Sonic Shockwave** (`CLICK LMB / A`) — Radial kinetic pressure blast.
-7. **Blink Dash** (`CLICK LMB`) — Instant teleport toward cursor with afterimage.
-8. **Gravity Well** (`HOLD LMB`) — Swirling orbital singularity pulling loose matter.
-9. **Protective Aura** (`CLICK LMB / F`) — Repulsive forcefield for underwater pockets & earth boring.
-10. **Supersonic Focus** (`HOLD LMB / SHIFT`) — Mach-cone burst & aerodynamic wake.
-11. **Sky Lightning** (`CLICK / HOLD LMB`) — Branching lightning bolts electrifying water/metals.
-12. **Tectonic Pillar** (`CLICK / HOLD LMB`) — Raises granite/sandstone monoliths from ground.
-13. **Solar Supernova** (`HOLD & RELEASE LMB`) — Miniature sun projectile that radiates heat and detonates.
-14. **Void Annihilation** (`HOLD LMB`) — Disintegrates obsidian & bedrock into space dust with zero heat.
-15. **Implosion Singularity** (`HOLD & RELEASE LMB`) — Drags matter into a collapsing core, then detonates it outward as a shockwave.
-16. **Arc Chain** (`HOLD LMB`) — Lightning that leaps between up to four nearby conductors (water, brine, metals, magma).
-17. **Thermal Inversion** (`HOLD LMB`) — Mirrors the local heat gradient about its mean, so magma freezes while ice flash-boils.
+The radial wheel lists all 29 abilities from `POWER_LIST` (`src/types.ts`). Each holds its own trigger hint in the HUD and wheel.
+
+- **Elemental:** Heat Vision, Cryo Breath, Hydro Jet, Sky Lightning, Solar Supernova, Ki Blast Barrage
+- **Force:** Kamehameha Wave, Telekinesis, Sonic Shockwave, Magneto Pulse, Gravity Well
+- **Cosmic:** Death Supernova, Hakai (Destruction), Spirit Bomb, Void Annihilation, Meteor Call, Orbital Laser, Plasma Arc, Portal Gate
+- **Alchemical:** Magma Surge
+- **Utility:** Taiyōken Flash, Super Breath, Supersonic Focus, Protective Aura
+- **Spatial / Temporal:** Instant Trans., Blink Dash, Phase Tunneling, Implosion Singularity, Arc Chain
+
+### Blue-Scarf Clone (`CLONE` menu)
+Spawn one autonomous clone with its own cobalt-blue 16-node Verlet scarf. It reuses the same `PlayerController` and `PowerSystem` through a virtual input layer, so it can fly, meditate, use all 29 powers, transform, and react to hazards.
+
+- **Stance:** Friend (default) or Enemy. Friend assists, follows, clears terrain, cools hazards, and meditates with you. Enemy hunts, clashes, and knocks the hero back.
+- **Directives:** Auto, Follow, Guard, Roam, Mirror, Aggro.
+- **Tuning:** aggression, flight stance, synchronized or manual stage `0–10`, power output, spacing, and a 29-power loadout lock.
+- **Tactics:** Protective Aura, Force Meditate, Auto-Recover, Hazard Dodge, Supersonic Rush, Afterimages.
+- **Commands:** Swap, Anchor, Fire, Clap. Six scarf palettes: Blue, Cyan, Violet, Gold, Emerald, Silver.
 
 ### World Persistence & Border
 - Generated and modified chunks stay cached in RAM for the current browser session—destroyed craters and carved caves stay permanent when you leave and return. Chunks use a self-tagging codec: RLE for uniform terrain, raw storage when compression would expand the data.

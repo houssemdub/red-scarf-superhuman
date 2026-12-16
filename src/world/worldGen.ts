@@ -5,9 +5,13 @@ import {
   Y_CAVES_START,
   Y_DEEP_CORE,
   Y_EXOSPHERE,
+  Y_LAVA_FLOOR,
+  Y_LAVA_SEA,
   Y_SEA_LEVEL,
   Y_SPACE,
   Y_TROPOSPHERE,
+  Y_VOID_START,
+  Y_WORLD_BOTTOM,
 } from '../types.ts';
 import { hash2D, hashFloat, hashFloat2D, hashInt, Noise2D } from './noise.ts';
 
@@ -207,6 +211,7 @@ function getCaveSubBiome(ctx: SeedContext, wx: number, wy: number): 'caverns' | 
 }
 
 const BIOME_PREVIEW_COLORS: Readonly<Record<BiomeId, string>> = {
+  void: '#05040c',
   outer_space: '#0c1020',
   exosphere: '#182b4d',
   troposphere: '#3d6da3',
@@ -219,15 +224,18 @@ const BIOME_PREVIEW_COLORS: Readonly<Record<BiomeId, string>> = {
   moss_grotto: '#1f6e52',
   crystal_cathedral: '#4d9eb5',
   deep_core: '#b83218',
+  lava_sea: '#ff4a10',
 };
 
 export function getChunkPreviewColor(seed: number, cx: number, cy: number): string {
   const midX = cx * CHUNK_SIZE + (CHUNK_SIZE >> 1);
   const midY = cy * CHUNK_SIZE + (CHUNK_SIZE >> 1);
+  if (midY < Y_VOID_START) return BIOME_PREVIEW_COLORS.void;
   if (midY < Y_SPACE) return BIOME_PREVIEW_COLORS.outer_space;
   if (midY < Y_EXOSPHERE) return BIOME_PREVIEW_COLORS.exosphere;
   if (midY < Y_TROPOSPHERE) return BIOME_PREVIEW_COLORS.troposphere;
   const ctx = getSeedContext(seed);
+  if (midY >= Y_LAVA_SEA) return BIOME_PREVIEW_COLORS.lava_sea;
   if (midY >= Y_DEEP_CORE) return BIOME_PREVIEW_COLORS.deep_core;
   if (midY >= Y_CAVES_START) return BIOME_PREVIEW_COLORS[getCaveSubBiome(ctx, midX, midY)];
   const w = computeSurfaceWeights(ctx, midX);
@@ -238,10 +246,12 @@ export function getChunkPreviewColor(seed: number, cx: number, cy: number): stri
 }
 
 export function getBiomeAt(seed: number, wx: number, wy: number): BiomeId {
+  if (wy < Y_VOID_START) return 'void';
   if (wy < Y_SPACE) return 'outer_space';
   if (wy < Y_EXOSPHERE) return 'exosphere';
   if (wy < Y_TROPOSPHERE) return 'troposphere';
   const ctx = getSeedContext(seed);
+  if (wy >= Y_LAVA_SEA) return 'lava_sea';
   if (wy >= Y_DEEP_CORE) return 'deep_core';
   if (wy >= Y_CAVES_START) return getCaveSubBiome(ctx, wx, wy);
   return computeSurfaceWeights(ctx, wx).dominant;
@@ -375,12 +385,12 @@ function caveThresholdAt(wy: number, surfY: number): number {
   const depthBelowSurf = wy - surfY;
   if (depthBelowSurf < 56) return 10; // Keep shallow ground & mountains solid (no sky-blue pinholes)
   if (wy < Y_CAVES_START) {
-    // Taper cave entrances smoothly into the subterranean zone
+    // Taper cave entrances smoothly into the subterranean zone (sparse, deliberate tunnels)
     const t = smoothstep(56, Math.max(120, Y_CAVES_START - surfY), depthBelowSurf);
-    return 0.96 - t * 0.15;
+    return 1.05 - t * 0.08;
   }
-  if (wy >= Y_DEEP_CORE) return 0.92;
-  return 0.81;
+  if (wy >= Y_DEEP_CORE) return 0.96;
+  return 0.92;
 }
 
 function isCaveAirFromCache(lx: number, ly: number, wy: number, surfY: number): boolean {
@@ -433,8 +443,8 @@ interface SpaceBody {
 function collectSpaceBodies(seed: number, x0: number, y0: number, x1: number, y1: number): SpaceBody[] {
   const bodies: SpaceBody[] = [];
 
-  // Asteroids & Comets on 76x76 macro grid
-  const aCell = 76;
+  // Asteroids & Comets on 104x104 macro grid (sparse belt bodies)
+  const aCell = 104;
   const agx0 = Math.floor((x0 - 34) / aCell);
   const agx1 = Math.floor((x1 + 34) / aCell);
   const agy0 = Math.floor((y0 - 34) / aCell);
@@ -444,18 +454,19 @@ function collectSpaceBodies(seed: number, x0: number, y0: number, x1: number, y1
     for (let gx = agx0; gx <= agx1; gx++) {
       const h = hash2D(gx, gy, seed ^ 0x51ace1);
       const roll = (h & 0xffff) / 65536;
-      if (roll > 0.54) continue;
-      const cx = gx * aCell + 14 + ((h >>> 16) % (aCell - 28));
-      const cy = gy * aCell + 14 + ((hash2D(gx, gy, seed ^ 0x51ace2) >>> 16) % (aCell - 28));
+      if (roll > 0.40) continue;
+      const cx = gx * aCell + 20 + ((h >>> 16) % (aCell - 40));
+      const cy = gy * aCell + 20 + ((hash2D(gx, gy, seed ^ 0x51ace2) >>> 16) % (aCell - 40));
       if (cy > Y_SPACE - 18) continue;
       const radius = 9 + ((h >>> 8) % 14);
+      if (cy - radius < Y_VOID_START) continue;
       const isComet = ((h >>> 24) & 3) === 0;
       bodies.push({ cx, cy, radius, kind: isComet ? 'comet' : 'asteroid', seedVal: h });
     }
   }
 
-  // Rogue Moonlets on 224x224 macro grid
-  const mCell = 224;
+  // Rogue Moonlets on 320x320 macro grid (rare landmarks)
+  const mCell = 320;
   const mgx0 = Math.floor((x0 - 68) / mCell);
   const mgx1 = Math.floor((x1 + 68) / mCell);
   const mgy0 = Math.floor((y0 - 68) / mCell);
@@ -464,11 +475,12 @@ function collectSpaceBodies(seed: number, x0: number, y0: number, x1: number, y1
   for (let gy = mgy0; gy <= mgy1; gy++) {
     for (let gx = mgx0; gx <= mgx1; gx++) {
       const h = hash2D(gx, gy, seed ^ 0x90091e);
-      if (((h & 0xffff) / 65536) > 0.44) continue;
-      const cx = gx * mCell + 48 + ((h >>> 16) % (mCell - 96));
-      const cy = gy * mCell + 48 + ((hash2D(gx, gy, seed ^ 0x90092f) >>> 16) % (mCell - 96));
+      if (((h & 0xffff) / 65536) > 0.26) continue;
+      const cx = gx * mCell + 72 + ((h >>> 16) % (mCell - 144));
+      const cy = gy * mCell + 72 + ((hash2D(gx, gy, seed ^ 0x90092f) >>> 16) % (mCell - 144));
       if (cy > Y_SPACE - 60) continue;
       const radius = 28 + ((h >>> 8) % 24);
+      if (cy - radius < Y_VOID_START) continue;
       bodies.push({ cx, cy, radius, kind: 'moonlet', seedVal: h });
     }
   }
@@ -499,6 +511,7 @@ function collectCoreGeodes(seed: number, x0: number, y0: number, x1: number, y1:
       const cx = gx * gCell + 36 + ((h >>> 16) % (gCell - 72));
       const cy = gy * gCell + 36 + ((hash2D(gx, gy, seed ^ 0x6e0de6) >>> 16) % (gCell - 72));
       if (cy < Y_DEEP_CORE + 40) continue;
+      if (cy > Y_LAVA_SEA - 90) continue;
       const rx = 18 + ((h >>> 8) % 16);
       const ry = 14 + ((h >>> 12) % 12);
       geodes.push({ cx, cy, rx, ry, seedVal: h });
@@ -1137,6 +1150,18 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
     cells.fill(airCell, rowOff, rowOff + CHUNK_SIZE);
   }
 
+  // Pure void above the world ceiling: silent, empty, starless dark.
+  if (y1 < Y_VOID_START) {
+    return cells;
+  }
+
+  // Solid bedrock beneath the molten sea floor.
+  if (y0 >= Y_WORLD_BOTTOM) {
+    const rock = packCell(Mat.BEDROCK, 20, 0);
+    cells.fill(rock);
+    return cells;
+  }
+
   // ---------------------------------------------------------------------------
   // 1. OUTER SPACE (wy < Y_SPACE) & EXOSPHERE TRANSITION
   // ---------------------------------------------------------------------------
@@ -1149,13 +1174,13 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
       const rowOff = ly << 7;
 
       // Ambient space dust wisps in asteroid belts
-      if (wy < Y_SPACE + 32) {
+      if (wy < Y_SPACE + 32 && wy >= Y_VOID_START) {
         for (let lx = 0; lx < CHUNK_SIZE; lx++) {
           const wx = x0 + lx;
           const beltBand = Math.sin(wy * 0.008 + ctx.space.noise2D(wx * 0.002, 0) * 2.0);
-          if (beltBand > 0.25) {
+          if (beltBand > 0.45) {
             const dust = ctx.space.fbm(wx * 0.028, wy * 0.028, 2);
-            if (dust > 0.62) {
+            if (dust > 0.74) {
               cells[rowOff | lx] = makeCell(Mat.SPACE_DUST, wx, wy);
             }
           }
@@ -1243,7 +1268,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
         const n = ctx.cloud.fbm(wx * 0.009, wy * 0.032, 3);
         // Flat-bottomed puff layering
         const puff = n * 0.5 + 0.5;
-        if (puff * env > 0.58) {
+        if (puff * env > 0.72) {
           cells[rowOff | lx] = makeCell(Mat.CLOUD, wx, wy);
         }
       }
@@ -1269,6 +1294,15 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
     surfBiomes[lx] = w.dominant;
     if (sy < minSurfY) minSurfY = sy;
     if (sy > maxSurfY) maxSurfY = sy;
+  }
+
+  // Precompute the undulating shoreline of the bottom molten sea once per column.
+  const lavaTops = y1 >= Y_LAVA_SEA ? new Int32Array(CHUNK_SIZE) : null;
+  if (lavaTops) {
+    for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+      const wx = x0 + lx;
+      lavaTops[lx] = Y_LAVA_SEA + Math.round(ctx.core.noise2D(wx * 0.0065, 4.7) * 28);
+    }
   }
 
   // Early stratum fast-path: pure open-sky chunks return pre-filled ambient air immediately (< 0.1ms)
@@ -1340,6 +1374,20 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
           const isIceCap = wy < -37;
           cells[rowOff | lx] = makeCell(isIceCap ? Mat.ICE : Mat.WATER, wx, wy, isIceCap ? -14 : 4);
           continue;
+        }
+        continue;
+      }
+
+      // --- 5a. BOTTOM MOLTEN SEA (wy >= undulating lava shoreline) ---
+      if (lavaTops !== null && wy >= lavaTops[lx]) {
+        if (wy >= Y_LAVA_FLOOR) {
+          cells[rowOff | lx] = makeCell(Mat.BEDROCK, wx, wy);
+        } else {
+          // Thin obsidian crust flecks riding the molten surface.
+          const crust = wy === lavaTops[lx] && (hash2D(wx, wy, seed ^ 0x1a7a) & 3) === 0;
+          cells[rowOff | lx] = crust
+            ? makeCell(Mat.OBSIDIAN, wx, wy, 1350)
+            : makeCell(Mat.MAGMA, wx, wy, 1350);
         }
         continue;
       }
@@ -1701,21 +1749,21 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
       const biome = surfBiomes[lx];
       if ((biome === 'meadow' || biome === 'forest') && sy <= Y_SEA_LEVEL - 6) {
         const fh = hashInt(wx, seed ^ 0xf10e12);
-        const chance = biome === 'meadow' ? 0.16 : 0.06;
+        const chance = biome === 'meadow' ? 0.07 : 0.025;
         if ((fh & 0xffff) / 65536 < chance) {
           stampCell(cells, x0, y0, wx, sy - 1, Mat.WILDFLOWER, undefined, true);
           if (((fh >>> 16) & 3) === 0) {
             stampCell(cells, x0, y0, wx, sy - 2, Mat.WILDFLOWER, undefined, true);
           }
-        } else if (biome === 'forest' && (fh & 63) === 0) {
+        } else if (biome === 'forest' && (fh & 255) === 0) {
           // Subtle luminous mossy ground tufts on ancient forest floor
           stampCell(cells, x0, y0, wx, sy - 1, Mat.GLOWING_MOSS, undefined, true);
         }
       }
     }
 
-    // 2. Towering world-scale trees (gridded world-space X slots so canopies never clip at chunk borders)
-    const treeSlotW = 24;
+    // 2. Sparse world-scale trees in wide world-space slots (rare landmarks, open sky between)
+    const treeSlotW = 52;
     const slot0 = Math.floor((x0 - 36) / treeSlotW);
     const slot1 = Math.floor((x1 + 36) / treeSlotW);
 
@@ -1731,7 +1779,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
 
       const roll = (h & 0xffff) / 65536;
       if (biome === 'meadow' && sy <= Y_SEA_LEVEL - 7) {
-        if (roll < 0.42) {
+        if (roll < 0.30) {
           const kindRoll = (h >>> 16) % 10;
           if (kindRoll < 4) {
             const height = 28 + ((h >>> 8) % 15); // 28..42
@@ -1750,7 +1798,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
           }
         }
       } else if (biome === 'forest' && sy <= Y_SEA_LEVEL - 5) {
-        if (roll < 0.84) {
+        if (roll < 0.56) {
           const isConifer = ((h >>> 24) & 1) === 0;
           if (isConifer) {
             const height = 55 + ((h >>> 8) % 34); // 55..88px towering redwoods
@@ -1763,14 +1811,14 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
           }
         }
       } else if (biome === 'canyon_desert' && sy >= Y_SEA_LEVEL - 9 && sy <= Y_SEA_LEVEL - 2) {
-        if (roll < 0.68) {
+        if (roll < 0.24) {
           const height = 24 + ((h >>> 8) % 13); // 24..36
           const lean = ((h >>> 20) & 1) === 0 ? 1 : -1;
           stampOasisPalm(cells, x0, y0, tx, sy, height, lean);
         }
       } else if (biome === 'alpine_glacier' && sy < -45) {
-        // Cascading alpine waterfalls from high glacial cliffs
-        if (roll < 0.18) {
+        // Rare cascading alpine waterfalls from high glacial cliffs
+        if (roll < 0.08) {
           const dropLen = 26 + ((h >>> 8) % 30);
           for (let dy = 0; dy < dropLen; dy++) {
             const wy = sy + dy;
@@ -1792,37 +1840,37 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
       stampConiferTree(cells, x0, y0, 86, syRight, 46, 4, hashInt(86, seed ^ 0xca41));
     }
 
-    // 2c. Scenic meadow boulders & ancient forest fallen timber logs (world-space X slots)
-    const propSlotW = 38;
+    // 2c. Rare meadow boulders & forest fallen timber (wide world-space slots)
+    const propSlotW = 64;
     const pSlot0 = Math.floor((x0 - 20) / propSlotW);
     const pSlot1 = Math.floor((x1 + 20) / propSlotW);
     for (let s = pSlot0; s <= pSlot1; s++) {
       const ph = hashInt(s, seed ^ 0xb01de4);
-      const px = s * propSlotW + 8 + ((ph >>> 12) % (propSlotW - 16));
+      const px = s * propSlotW + 12 + ((ph >>> 12) % (propSlotW - 24));
       if (px >= -46 && px <= 46) continue;
       const w = computeSurfaceWeights(ctx, px);
       const sy = computeSurfaceYFromContext(ctx, px, w);
       const roll = (ph & 0xffff) / 65536;
 
-      if (w.dominant === 'meadow' && sy <= Y_SEA_LEVEL - 4 && roll < 0.34) {
+      if (w.dominant === 'meadow' && sy <= Y_SEA_LEVEL - 4 && roll < 0.16) {
         const rx = 3 + ((ph >>> 8) % 3);
         const ry = 2 + ((ph >>> 10) % 2);
         stampMeadowBoulder(cells, x0, y0, px, sy, rx, ry, ph);
-      } else if (w.dominant === 'forest' && sy <= Y_SEA_LEVEL - 5 && roll < 0.42) {
+      } else if (w.dominant === 'forest' && sy <= Y_SEA_LEVEL - 5 && roll < 0.18) {
         const len = 8 + ((ph >>> 8) % 9);
         stampFallenLog(cells, x0, y0, px, sy, len, ph);
       }
     }
 
-    // 3. Ocean Kelp Forests (tall swaying kelp clustered in lush underwater groves)
-    const kelpSlotW = 6;
+    // 3. Ocean Kelp Forests (sparse underwater groves)
+    const kelpSlotW = 10;
     const kSlot0 = Math.floor((x0 - 4) / kelpSlotW);
     const kSlot1 = Math.floor((x1 + 4) / kelpSlotW);
     for (let s = kSlot0; s <= kSlot1; s++) {
       const kh = hashInt(s, seed ^ 0x4e1b);
       const kx = s * kelpSlotW + ((kh >>> 12) % kelpSlotW);
       const groveDensity = ctx.moisture.noise2D(kx * 0.014, -7.2) * 0.5 + 0.5;
-      if (hashFloat(s, seed ^ 0x4e1c) > 0.28 + groveDensity * 0.46) continue;
+      if (hashFloat(s, seed ^ 0x4e1c) > 0.12 + groveDensity * 0.30) continue;
       const w = computeSurfaceWeights(ctx, kx);
       if (w.dominant !== 'ocean') continue;
       const sy = computeSurfaceYFromContext(ctx, kx, w);
@@ -1842,7 +1890,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
     const plSlot0 = Math.floor((x0 - 12) / pillarSlotW);
     const plSlot1 = Math.floor((x1 + 12) / pillarSlotW);
     for (let s = plSlot0; s <= plSlot1; s++) {
-      if (hashFloat(s, seed ^ 0x911a4) > 0.52) continue;
+      if (hashFloat(s, seed ^ 0x911a4) > 0.30) continue;
       const plh = hashInt(s, seed ^ 0x911a5);
       const plx = s * pillarSlotW + 20 + ((plh >>> 12) % (pillarSlotW - 40));
       const w = computeSurfaceWeights(ctx, plx);
@@ -1860,7 +1908,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
     const vSlot0 = Math.floor((x0 - 12) / ventSlotW);
     const vSlot1 = Math.floor((x1 + 12) / ventSlotW);
     for (let s = vSlot0; s <= vSlot1; s++) {
-      if (hashFloat(s, seed ^ 0x7e47) > 0.62) continue;
+      if (hashFloat(s, seed ^ 0x7e47) > 0.35) continue;
       const vh = hashInt(s, seed ^ 0x7e48);
       const vx = s * ventSlotW + 24 + ((vh >>> 12) % (ventSlotW - 48));
       const w = computeSurfaceWeights(ctx, vx);

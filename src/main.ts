@@ -26,8 +26,12 @@ import {
   EVOLUTION_STAGES,
   Y_CAVES_START,
   Y_DEEP_CORE,
+  Y_LAVA_FLOOR,
+  Y_LAVA_SEA,
   Y_SPACE,
   Y_TROPOSPHERE,
+  Y_VOID_START,
+  Y_WORLD_TOP,
   createDefaultSettings,
   type GameSettings,
   type PowerId,
@@ -69,7 +73,13 @@ function loadSettings(): GameSettings {
       simulation: {
         ...defaults.simulation,
         ...(parsed.simulation ?? {}),
-        chunkRadius: Math.max(4, parsed.simulation?.chunkRadius ?? 4) as 4,
+        chunkRadius:
+          parsed.simulation?.chunkRadius === 2 ||
+          parsed.simulation?.chunkRadius === 3 ||
+          parsed.simulation?.chunkRadius === 4 ||
+          parsed.simulation?.chunkRadius === 5
+            ? parsed.simulation.chunkRadius
+            : defaults.simulation.chunkRadius,
       },
       audio: { ...defaults.audio, ...(parsed.audio ?? {}) },
     };
@@ -142,7 +152,10 @@ function convertActiveVfxToOverlay(
   const portals: Array<{ x: number; y: number; radius: number; color: string; coreColor: string }> = [];
   const meteors: Array<{ x: number; y: number; vx: number; vy: number; radius: number; age: number }> = [];
   const discs: Array<{ x: number; y: number; radius: number; age: number }> = [];
-  const kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; color: string }> = [];
+  const kiBlasts: Array<{ x: number; y: number; vx: number; vy: number; radius: number; color: string; age: number; seed: number; heavy: boolean }> = [];
+  const kiMuzzles: Array<{ x: number; y: number; angle: number; radius: number; age: number; maxAge: number; seed: number }> = [];
+  const kiImpacts: Array<{ x: number; y: number; radius: number; age: number; maxAge: number; seed: number; heavy: boolean }> = [];
+  const kiSparks: OverlayParticleVFX[] = [];
   const friezaOrbs: Array<{ x: number; y: number; radius: number; charge: number }> = [];
   const lightningBolts: Array<{
     x0: number;
@@ -162,6 +175,9 @@ function convertActiveVfxToOverlay(
     meteors,
     discs,
     kiBlasts,
+    kiMuzzles,
+    kiImpacts,
+    kiSparks,
     friezaOrbs,
   };
   let eyeDir: { x: number; y: number } | undefined;
@@ -308,6 +324,43 @@ function convertActiveVfxToOverlay(
           vy: v.vy,
           radius: v.radius,
           color: v.color,
+          age: v.age,
+          seed: v.seed,
+          heavy: v.heavy,
+        });
+        break;
+      case 'ki_muzzle':
+        kiMuzzles.push({
+          x: v.x,
+          y: v.y,
+          angle: v.angle,
+          radius: v.radius,
+          age: v.age,
+          maxAge: v.maxAge,
+          seed: v.seed,
+        });
+        break;
+      case 'ki_impact':
+        kiImpacts.push({
+          x: v.x,
+          y: v.y,
+          radius: v.radius,
+          age: v.age,
+          maxAge: v.maxAge,
+          seed: v.seed,
+          heavy: v.heavy,
+        });
+        break;
+      case 'ki_spark':
+        kiSparks.push({
+          x: v.x,
+          y: v.y,
+          vx: v.vx,
+          vy: v.vy,
+          size: v.size,
+          alpha: v.alpha,
+          color: v.color,
+          kind: 'ki',
         });
         break;
       case 'frieza_orb':
@@ -635,7 +688,10 @@ function bootstrap(): void {
     let shouldSnap = false;
     let flyAfter = false;
 
-    if (dest === 'space') {
+    if (dest === 'void') {
+      ty = Y_VOID_START - 220;
+      flyAfter = true;
+    } else if (dest === 'space') {
       ty = Y_SPACE - 180;
       flyAfter = true;
     } else if (dest === 'sky') {
@@ -646,6 +702,9 @@ function bootstrap(): void {
       shouldSnap = true;
     } else if (dest === 'caves') {
       ty = Y_CAVES_START + 220;
+      flyAfter = true;
+    } else if (dest === 'lava') {
+      ty = Y_LAVA_SEA - 100;
       flyAfter = true;
     } else if (dest === 'core') {
       ty = Y_DEEP_CORE + 80;
@@ -1045,7 +1104,7 @@ function bootstrap(): void {
         },
       });
 
-      // World border: hero cannot cross the bedrock wall
+      // World border: hero cannot cross the bedrock wall or leave the vertical world.
       if (settings.simulation.worldBorder > 0) {
         const lim = Math.max(1, Math.round(settings.simulation.worldBorder / 128)) * 128 - 4;
         if (player.state.x > lim) {
@@ -1055,6 +1114,15 @@ function bootstrap(): void {
           player.state.x = -lim;
           if (player.state.vx < 0) player.state.vx = 0;
         }
+      }
+      const topLim = Y_WORLD_TOP + 10;
+      const bottomLim = Y_LAVA_FLOOR - 12;
+      if (player.state.y < topLim) {
+        player.state.y = topLim;
+        if (player.state.vy < 0) player.state.vy = 0;
+      } else if (player.state.y > bottomLim) {
+        player.state.y = bottomLim;
+        if (player.state.vy > 0) player.state.vy = 0;
       }
 
       // Update autonomous Blue-Scarf Clone if spawned
@@ -1085,6 +1153,13 @@ function bootstrap(): void {
             cloneAgent.controller.state.x = -lim;
             if (cloneAgent.controller.state.vx < 0) cloneAgent.controller.state.vx = 0;
           }
+        }
+        if (cloneAgent.controller.state.y < topLim) {
+          cloneAgent.controller.state.y = topLim;
+          if (cloneAgent.controller.state.vy < 0) cloneAgent.controller.state.vy = 0;
+        } else if (cloneAgent.controller.state.y > bottomLim) {
+          cloneAgent.controller.state.y = bottomLim;
+          if (cloneAgent.controller.state.vy > 0) cloneAgent.controller.state.vy = 0;
         }
         if (cloneOut.heroImpulseVx !== 0 || cloneOut.heroImpulseVy !== 0) {
           player.state.vx += cloneOut.heroImpulseVx;
@@ -1267,6 +1342,18 @@ function bootstrap(): void {
 
     // Layer 1: WebGL2 terrain, sky, starfield, blackbody glow, bloom
     // WebGL2 gl_FragCoord is in physical pixels, so u_zoom includes viewDpr to match OverlayRenderer 1:1
+    if (rendererGL.needsFullGridUpload()) {
+      const restoredSnap = sim.getSnapshot();
+      if (restoredSnap && sim.width > 0 && sim.height > 0) {
+        rendererGL.uploadGrid(restoredSnap, sim.width, sim.height, {
+          x: 0,
+          y: 0,
+          w: sim.width,
+          h: sim.height,
+        });
+        rendererGL.markFullGridUploaded();
+      }
+    }
     rendererGL.render({
       cameraX: renderCamX,
       cameraY: renderCamY,
@@ -1309,6 +1396,7 @@ function bootstrap(): void {
           meditating: cs.meditating,
           stage: cs.evolutionStage,
           powerOutput: cs.powerOutput,
+          cloudDensity: cs.cloudDensity,
           transformCharge: cs.transformCharge,
           transformBurstTimer: cs.transformBurstTimer,
           rig: poseToOverlayRig(cloneAgent.controller.rig.pose, cloneConverted.eyeDir),
@@ -1362,6 +1450,7 @@ function bootstrap(): void {
         meditating: player.state.meditating,
         stage: player.state.evolutionStage,
         powerOutput: player.state.powerOutput,
+        cloudDensity: player.state.cloudDensity,
         transformCharge: player.state.transformCharge,
         transformBurstTimer: player.state.transformBurstTimer,
         rig: poseToOverlayRig(player.rig.pose, eyeDir),

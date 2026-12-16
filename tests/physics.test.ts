@@ -157,7 +157,7 @@ describe('cellular physics engine', () => {
 
     // Unsupported far end (x=4..8) crumbled into gravel and fell
     expect(getMat(chunks.getCell(6, 10))).not.toBe(Mat.TOPSOIL);
-    expect(countMatInRect(chunks, 3, 10, 9, 25, Mat.GRAVEL)).toBeGreaterThan(0);
+    expect(countMatInRect(chunks, 3, 10, 9, 60, Mat.GRAVEL)).toBeGreaterThan(0);
   });
 
   it('keeps powders and liquids stably floating in 0G outer space', () => {
@@ -310,7 +310,7 @@ describe('cellular physics engine', () => {
     expect(rainCount).toBeGreaterThan(0);
   });
 
-  it('executes the 4 ascended superhuman powers: lightning, earth pillar, solar flare, and void rift', () => {
+  it('executes the 3 ascended superhuman powers: lightning, solar flare, and void rift', () => {
     // 1. applyLightningBolt: sparks, heats, fuses sand -> molten glass, emits lightning
     {
       const { chunks, engine } = createBlankWorld(0, 0);
@@ -323,18 +323,7 @@ describe('cellular physics engine', () => {
       expect(glass).toBeGreaterThan(0);
     }
 
-    // 2. applyEarthPillar: raises solid granite/sandstone monolith upward from ground
-    {
-      const { chunks, engine } = createBlankWorld(0, 0);
-      engine.applyRect(-20, 20, 20, 24, Mat.BEDROCK, true);
-      engine.applyEarthPillar(0, 10, 8, 22, 1.2, 1);
-
-      const granite = countMatInRect(chunks, -10, -5, 10, 20, Mat.GRANITE);
-      const sandstone = countMatInRect(chunks, -10, -5, 10, 20, Mat.SANDSTONE);
-      expect(granite + sandstone).toBeGreaterThan(40);
-    }
-
-    // 3. spawnSolarFlare: travels, renders glowing core in overlay, superheats and detonates on heavy solid
+    // 2. spawnSolarFlare: travels, renders glowing core in overlay, superheats and detonates on heavy solid
     {
       const { chunks, engine } = createBlankWorld(0, 0);
       // Heavy granite wall to intercept the solar flare
@@ -360,7 +349,7 @@ describe('cellular physics engine', () => {
       expect(getMat(chunks.getCell(20, 0))).not.toBe(Mat.GRANITE);
     }
 
-    // 4. applyVoidRift: cleanly disintegrates granite & obsidian into AIR/SPACE_DUST with zero fire
+    // 3. applyVoidRift: cleanly disintegrates granite & obsidian into AIR/SPACE_DUST with zero fire
     {
       const { chunks, engine } = createBlankWorld(0, 0);
       engine.applyRect(-12, -12, 12, 0, Mat.GRANITE, true);

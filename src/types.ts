@@ -338,7 +338,7 @@ export interface WorkerFrameMessage {
   buffer: ArrayBuffer | null;
   originX: number; // world cell X of snapshot top-left
   originY: number; // world cell Y of snapshot top-left
-  width: number;   // 384 (3x3) or 640 (5x5)
+  width: number;   // (2 * chunkRadius + 1) * 128, e.g. 640 for 5x5 or 1408 for 11x11
   height: number;
   /** Sub-rectangle of the snapshot refreshed by `buffer`; the rest is unchanged. */
   dirtyX: number;
@@ -397,6 +397,7 @@ export interface WorldGridView {
 }
 
 export type BiomeId =
+  | 'void'
   | 'outer_space'
   | 'exosphere'
   | 'troposphere'
@@ -408,9 +409,11 @@ export type BiomeId =
   | 'caverns'
   | 'moss_grotto'
   | 'crystal_cathedral'
-  | 'deep_core';
+  | 'deep_core'
+  | 'lava_sea';
 
 export const BIOME_LABELS: Record<BiomeId, string> = {
+  void: 'The Void',
   outer_space: 'Outer Space (0G)',
   exosphere: 'Exosphere',
   troposphere: 'Sky & Clouds',
@@ -423,15 +426,21 @@ export const BIOME_LABELS: Record<BiomeId, string> = {
   moss_grotto: 'Glowing Moss Grotto',
   crystal_cathedral: 'Crystal Cathedral',
   deep_core: 'Planetary Core',
+  lava_sea: 'Molten Sea',
 };
 
 // Vertical altitude strata (world cell Y; negative = UP toward space, positive = DOWN toward core)
+export const Y_WORLD_TOP = -2400;
+export const Y_VOID_START = -1950;
 export const Y_SPACE = -1400;
 export const Y_EXOSPHERE = -850;
 export const Y_TROPOSPHERE = -350;
 export const Y_SEA_LEVEL = 40;
 export const Y_CAVES_START = 280;
 export const Y_DEEP_CORE = 1600;
+export const Y_LAVA_SEA = 2280;
+export const Y_LAVA_FLOOR = 2544;
+export const Y_WORLD_BOTTOM = 2600;
 
 export type CloneStance = 'friend' | 'enemy';
 
