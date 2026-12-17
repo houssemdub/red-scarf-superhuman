@@ -21,7 +21,7 @@
   <img src="./assets/hero-meditate-camp.png" alt="Meditating Hero at Spawn Campfire and Tent" width="320" />
 </p>
 
-**Red Scarf: Superhuman** fuses real-time cellular automata physics (`53` interactive materials, thermal phase loops, electricity, structural collapse, weather) with kinetic superhuman freedom—from walking calmly through sunlit meadows, cherry blossom groves, and aurora-lit tundra to shattering mountains, boiling oceans, and flying into zero-gravity outer space.
+**Red Scarf: Superhuman** fuses real-time cellular automata physics (`54` interactive materials, thermal phase loops, electricity, structural collapse, weather) with kinetic superhuman freedom—from walking calmly through sunlit meadows, cherry blossom groves, autumn maple woods, bamboo mist groves, misty swamps, redwood highlands, frozen taiga, and aurora-lit tundra to shattering mountains, boiling oceans, and flying into zero-gravity outer space.
 
 - **Peaceful by Default, Rival Optional:** Pure tactile exploration, elemental chain reactions, and self-mastery — or spawn a smart Blue-Scarf Clone (**Friend** by default, switchable to **Enemy** rival).
 - **Pixel-Art IK Hero & 16-Node Verlet Scarf:** World-grid-locked stickman silhouette, responsive locomotion, super-launches, 3-point landings, and **`M` Meditation Pose**.

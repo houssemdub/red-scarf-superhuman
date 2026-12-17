@@ -431,6 +431,11 @@ export type BiomeId =
   | 'aurora'
   | 'barren'
   | 'cherry'
+  | 'bamboo_forest'
+  | 'autumn_woods'
+  | 'swamp'
+  | 'redwood_highlands'
+  | 'snowy_taiga'
   | 'ocean'
   | 'caverns'
   | 'moss_grotto'
@@ -450,6 +455,11 @@ export const BIOME_LABELS: Record<BiomeId, string> = {
   aurora: 'Aurora Borealis',
   barren: 'Barren Wastes',
   cherry: 'Cherry Blossom Grove',
+  bamboo_forest: 'Bamboo Mist Grove',
+  autumn_woods: 'Autumn Maple Woods',
+  swamp: 'Misty Cypress Swamp',
+  redwood_highlands: 'Redwood Highlands',
+  snowy_taiga: 'Frozen Taiga',
   ocean: 'Deep Ocean',
   caverns: 'Subterranean Caverns',
   moss_grotto: 'Glowing Moss Grotto',

@@ -238,6 +238,13 @@ export class EcosystemManager {
     if (
       (biome === 'meadow' ||
         biome === 'forest' ||
+        biome === 'cherry' ||
+        biome === 'bamboo_forest' ||
+        biome === 'autumn_woods' ||
+        biome === 'swamp' ||
+        biome === 'redwood_highlands' ||
+        biome === 'snowy_taiga' ||
+        biome === 'aurora' ||
         biome === 'canyon_desert' ||
         biome === 'alpine_glacier' ||
         biome === 'troposphere' ||
@@ -278,14 +285,23 @@ export class EcosystemManager {
       }
     }
 
-    // 2. Grazers: peaceful land-surface wanderers (~25% of meadow/forest chunks get 1 grazer)
+    // 2. Grazers: peaceful land-surface wanderers (~25% of meadow/forest/grove chunks get 1 grazer)
     if (
-      (biome === 'meadow' || biome === 'forest' || biome === 'canyon_desert' || biome === 'alpine_glacier') &&
+      (biome === 'meadow' ||
+        biome === 'forest' ||
+        biome === 'cherry' ||
+        biome === 'bamboo_forest' ||
+        biome === 'autumn_woods' ||
+        biome === 'redwood_highlands' ||
+        biome === 'snowy_taiga' ||
+        biome === 'canyon_desert' ||
+        biome === 'alpine_glacier') &&
       surfMid >= y0 + 6 &&
       surfMid <= y1 - 4
     ) {
       const cap = this.effectiveCap('grazer', densityMult);
-      const chance = biome === 'meadow' || biome === 'forest' ? 0.25 : 0.16;
+      const chance =
+        biome === 'meadow' || biome === 'forest' || biome === 'cherry' || biome === 'autumn_woods' ? 0.25 : 0.16;
       const desired = cap > 0 && rand() < chance * spawnBoost ? 1 : 0;
       for (let i = 0; i < desired && counts.grazer < cap; i++) {
         const wx = x0 + 14 + rand() * (CHUNK_SIZE - 28);
@@ -365,10 +381,20 @@ export class EcosystemManager {
     }
 
     // 4. Fireflies: glowing evening insects (~30% of meadow/forest chunks get 1-2 fireflies)
-    if ((biome === 'meadow' || biome === 'forest') && surfMid >= y0 - 16 && surfMid <= y1 + 36) {
+    if (
+      (biome === 'meadow' ||
+        biome === 'forest' ||
+        biome === 'cherry' ||
+        biome === 'bamboo_forest' ||
+        biome === 'autumn_woods' ||
+        biome === 'swamp' ||
+        biome === 'redwood_highlands' ||
+        biome === 'snowy_taiga' ||
+        biome === 'aurora') &&
+      surfMid >= y0 - 16 && surfMid <= y1 + 36) {
       const cap = this.effectiveCap('firefly', densityMult);
       const desired =
-        cap > 0 && rand() < 0.30 * spawnBoost ? Math.min(cap, 1 + (rand() < 0.45 * spawnBoost ? 1 : 0)) : 0;
+        cap > 0 && rand() < 0.65 * spawnBoost ? Math.min(cap, 1 + (rand() < 0.45 * spawnBoost ? 1 : 0)) : 0;
       for (let i = 0; i < desired && counts.firefly < cap; i++) {
         const wx = x0 + 10 + rand() * (CHUNK_SIZE - 20);
         const sy = getSurfaceY(seed, Math.round(wx));

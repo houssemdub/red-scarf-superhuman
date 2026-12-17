@@ -364,7 +364,10 @@ interface BiomeMote {
   amp: number;
   alpha: number;
   colorIdx: number;
-  kind: number; // 0: leaf, 1: needle, 2: sand/dust, 3: snow/ice, 4: boreal glow, 5: ash/ember
+  kind: number; // 0: leaf, 1: needle, 2: sand/dust, 3: snow/ice, 4: boreal glow, 5: ash/ember, 6: cherry petal
+  worldSpace: boolean;
+  landed: boolean;
+  restAge: number;
 }
 
 interface WindRibbon {
@@ -385,6 +388,7 @@ interface WindRibbon {
 
 const MEADOW_MOTE_COLORS = ['#68a84b', '#88c057', '#d8a93e', '#e5c158'] as const;
 const CHERRY_MOTE_COLORS = ['#ff9ec4', '#ffc2db', '#f58cb6', '#ffe0ee'] as const;
+const AUTUMN_MOTE_COLORS = ['#e06c2c', '#d94826', '#eba834', '#c4521f'] as const;
 const FOREST_MOTE_COLORS = ['#2f6b3d', '#3e7d47', '#c46b2b', '#d98a38'] as const;
 const DESERT_MOTE_COLORS = ['#d8b078', '#e6c690', '#c69358', '#efd6a6'] as const;
 const ALPINE_MOTE_COLORS = ['#eef7ff', '#cfe9ff', '#b5dcff', '#ffffff'] as const;
@@ -427,6 +431,9 @@ export class OverlayRenderer {
     alpha: 0.6,
     colorIdx: 0,
     kind: 0,
+    worldSpace: false,
+    landed: false,
+    restAge: 0,
   }));
   private readonly windRibbons: WindRibbon[] = Array.from({ length: MAX_WIND_RIBBONS }, () => ({
     active: false,
@@ -444,7 +451,7 @@ export class OverlayRenderer {
     alpha: 0.25,
   }));
   private lastTimeSec = 0;
-  private biomeBlend = { desert: 0, alpine: 0, aurora: 0, barren: 0 };
+  private biomeBlend = { desert: 0, alpine: 0, aurora: 0, barren: 0, hills: 0, hillsR: 54, hillsG: 94, hillsB: 78 };
   private lastCamX = 0;
   private lastCamY = 0;
   private hasLastCam = false;
@@ -3657,10 +3664,11 @@ export class OverlayRenderer {
     const dt = Math.min(0.1, Math.max(0.001, state.timeSec - this.lastTimeSec));
     const lerpRate = Math.min(1, dt * 1.8);
     const targetDesert = biome === 'canyon_desert' ? 1 : 0;
-    const targetAlpine = biome === 'alpine_glacier' ? 1 : 0;
+    const targetAlpine = biome === 'alpine_glacier' || biome === 'snowy_taiga' ? 1 : 0;
     const targetAurora =
       biome === 'aurora' ||
       biome === 'alpine_glacier' ||
+      biome === 'snowy_taiga' ||
       biome === 'exosphere' ||
       biome === 'troposphere' ||
       biome === 'outer_space'
@@ -3673,6 +3681,23 @@ export class OverlayRenderer {
     this.biomeBlend.alpine += (targetAlpine - this.biomeBlend.alpine) * lerpRate;
     this.biomeBlend.aurora += (targetAurora - this.biomeBlend.aurora) * lerpRate;
     this.biomeBlend.barren += (targetBarren - this.biomeBlend.barren) * lerpRate;
+    const targetHills =
+      biome === 'meadow' ||
+      biome === 'forest' ||
+      biome === 'cherry' ||
+      biome === 'bamboo_forest' ||
+      biome === 'autumn_woods' ||
+      biome === 'swamp' ||
+      biome === 'redwood_highlands'
+        ? 1
+        : 0;
+    this.biomeBlend.hills += (targetHills - this.biomeBlend.hills) * lerpRate;
+    const hr = biome === 'cherry' ? 128 : biome === 'autumn_woods' ? 124 : biome === 'swamp' ? 46 : 52;
+    const hg = biome === 'cherry' ? 84 : biome === 'autumn_woods' ? 74 : biome === 'swamp' ? 78 : 92;
+    const hb = biome === 'cherry' ? 112 : biome === 'autumn_woods' ? 52 : biome === 'swamp' ? 68 : 78;
+    this.biomeBlend.hillsR += (hr - this.biomeBlend.hillsR) * lerpRate;
+    this.biomeBlend.hillsG += (hg - this.biomeBlend.hillsG) * lerpRate;
+    this.biomeBlend.hillsB += (hb - this.biomeBlend.hillsB) * lerpRate;
     const tod = ((state.timeOfDay % 1) + 1) % 1;
     const sunElev = Math.sin((tod - 0.25) * Math.PI * 2); // +1 noon, 0 dawn/sunset, -1 midnight
     const surfaceFade = camY <= 140 ? 1 : Math.max(0, 1 - (camY - 140) / 140);
@@ -3809,6 +3834,30 @@ export class OverlayRenderer {
       const parallaxX = state.cameraX * 0.12;
       const horizonY = h * 0.82;
 
+      if (this.biomeBlend.hills > 0.01) {
+        const hFade = this.biomeBlend.hills * surfaceFade;
+        const r = Math.round(this.biomeBlend.hillsR);
+        const g = Math.round(this.biomeBlend.hillsG);
+        const b = Math.round(this.biomeBlend.hillsB);
+        const hillGrad = ctx.createLinearGradient(0, horizonY - 46, 0, horizonY + 18);
+        hillGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${(0.11 * hFade).toFixed(4)})`);
+        hillGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+        ctx.fillStyle = hillGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, horizonY + 18);
+        const hillSpan = 240;
+        const offset = ((parallaxX % hillSpan) + hillSpan) % hillSpan;
+        for (let x = -hillSpan; x <= w + hillSpan; x += 24) {
+          const wx = x - offset;
+          const ridge =
+            Math.sin((wx + parallaxX) * 0.014) * 18 +
+            Math.cos((wx + parallaxX) * 0.031) * 9;
+          ctx.lineTo(x, horizonY - 18 + ridge);
+        }
+        ctx.lineTo(w, horizonY + 18);
+        ctx.closePath();
+        ctx.fill();
+      }
       if (this.biomeBlend.desert > 0.01) {
         const dFade = this.biomeBlend.desert * surfaceFade;
         // Distant flat-topped mesa silhouettes fading smoothly into the horizon
@@ -4023,9 +4072,19 @@ export class OverlayRenderer {
         // For leaf-bearing biomes, probe actual visible tree canopies (Mat.LEAVES = 27, Mat.CHERRY_LEAVES = 52)
         let spawnSx = this.nextRand() * this.width;
         let spawnSy = -12 - this.nextRand() * 24;
+        let spawnWx = 0;
+        let spawnWy = 0;
         let foundLeafMat = 0;
         const isLeafBiome =
-          biome === 'meadow' || biome === 'forest' || biome === 'cherry' || biome === 'aurora' || biome === 'alpine_glacier';
+          biome === 'meadow' ||
+          biome === 'forest' ||
+          biome === 'cherry' ||
+          biome === 'bamboo_forest' ||
+          biome === 'autumn_woods' ||
+          biome === 'swamp' ||
+          biome === 'redwood_highlands' ||
+          biome === 'aurora' ||
+          biome === 'alpine_glacier';
 
         if (isLeafBiome && state.sampleMat) {
           for (let probe = 0; probe < 8; probe++) {
@@ -4034,15 +4093,25 @@ export class OverlayRenderer {
             const wx = Math.floor(state.cameraX + (px - this.width * 0.5) / state.zoom);
             const wy = Math.floor(state.cameraY + (py - this.height * 0.5) / state.zoom);
             const mat = state.sampleMat(wx, wy);
-            if (mat === 27 || mat === 52) {
+            if (mat === 27 || mat === 52 || mat === 53) {
               spawnSx = px;
               spawnSy = py;
+              spawnWx = wx + 0.5;
+              spawnWy = wy + 0.5;
               foundLeafMat = mat;
               break;
             }
           }
-          // Leaves only fall from actual trees in meadow/forest/cherry
-          if (foundLeafMat === 0 && (biome === 'meadow' || biome === 'forest' || biome === 'cherry')) {
+          // Leaves only fall from actual trees in leaf-bearing forest/grove biomes
+          if (
+            foundLeafMat === 0 &&
+            (biome === 'meadow' ||
+              biome === 'forest' ||
+              biome === 'cherry' ||
+              biome === 'bamboo_forest' ||
+              biome === 'autumn_woods' ||
+              biome === 'redwood_highlands')
+          ) {
             continue;
           }
         }
@@ -4051,8 +4120,11 @@ export class OverlayRenderer {
           const m = this.biomeMotes[i];
           if (!m.active) {
             m.active = true;
-            m.x = spawnSx;
-            m.y = spawnSy;
+            m.worldSpace = foundLeafMat !== 0;
+            m.landed = false;
+            m.restAge = 0;
+            m.x = m.worldSpace ? spawnWx : spawnSx;
+            m.y = m.worldSpace ? spawnWy : spawnSy;
             m.phase = this.nextRand() * Math.PI * 2;
             m.rot = this.nextRand() * Math.PI * 2;
             m.rotSpeed = (this.nextRand() - 0.5) * 3.2;
@@ -4060,28 +4132,36 @@ export class OverlayRenderer {
 
             if (foundLeafMat === 52 || biome === 'cherry') {
               m.kind = 6;
-              m.vx = (isStorm ? 78 : 16) + (this.nextRand() - 0.35) * 20;
-              m.vy = 20 + this.nextRand() * 20;
-              m.size = 2.4 + this.nextRand() * 1.6;
+              m.vx = m.worldSpace ? (isStorm ? 26 : 6) + (this.nextRand() - 0.35) * 7 : (isStorm ? 78 : 16) + (this.nextRand() - 0.35) * 20;
+              m.vy = m.worldSpace ? 7 + this.nextRand() * 6 : 20 + this.nextRand() * 20;
+              m.size = m.worldSpace ? 0.9 + this.nextRand() * 0.5 : 2.4 + this.nextRand() * 1.6;
               m.freq = 2.2 + this.nextRand() * 1.4;
-              m.amp = 16 + this.nextRand() * 16;
-              m.alpha = 0.72 + this.nextRand() * 0.25;
-            } else if (biome === 'meadow') {
+              m.amp = m.worldSpace ? 5 + this.nextRand() * 5 : 16 + this.nextRand() * 16;
+              m.alpha = 0.78 + this.nextRand() * 0.22;
+            } else if (foundLeafMat === 53 || biome === 'autumn_woods') {
+              m.kind = 7;
+              m.vx = m.worldSpace ? (isStorm ? 26 : 6) + (this.nextRand() - 0.35) * 8 : (isStorm ? 78 : 16) + (this.nextRand() - 0.35) * 20;
+              m.vy = m.worldSpace ? 7.5 + this.nextRand() * 6 : 22 + this.nextRand() * 20;
+              m.size = m.worldSpace ? 0.95 + this.nextRand() * 0.55 : 2.5 + this.nextRand() * 1.6;
+              m.freq = 2.0 + this.nextRand() * 1.3;
+              m.amp = m.worldSpace ? 5 + this.nextRand() * 5 : 14 + this.nextRand() * 14;
+              m.alpha = 0.8 + this.nextRand() * 0.2;
+            } else if (biome === 'meadow' || biome === 'bamboo_forest' || biome === 'swamp') {
               m.kind = 0;
-              m.vx = (isStorm ? 85 : 18) + (this.nextRand() - 0.3) * 24;
-              m.vy = 26 + this.nextRand() * 26;
-              m.size = 2.4 + this.nextRand() * 1.8;
+              m.vx = m.worldSpace ? (isStorm ? 28 : 6) + (this.nextRand() - 0.3) * 8 : (isStorm ? 85 : 18) + (this.nextRand() - 0.3) * 24;
+              m.vy = m.worldSpace ? 8 + this.nextRand() * 7 : 26 + this.nextRand() * 26;
+              m.size = m.worldSpace ? 0.9 + this.nextRand() * 0.55 : 2.4 + this.nextRand() * 1.8;
               m.freq = 2.1 + this.nextRand() * 1.4;
-              m.amp = 14 + this.nextRand() * 16;
-              m.alpha = 0.65 + this.nextRand() * 0.25;
-            } else if (biome === 'forest') {
+              m.amp = m.worldSpace ? 4.5 + this.nextRand() * 5 : 14 + this.nextRand() * 16;
+              m.alpha = 0.72 + this.nextRand() * 0.25;
+            } else if (biome === 'forest' || biome === 'redwood_highlands') {
               m.kind = this.nextRand() > 0.45 ? 1 : 0;
-              m.vx = (isStorm ? 75 : 12) + (this.nextRand() - 0.4) * 18;
-              m.vy = 22 + this.nextRand() * 24;
-              m.size = 2.2 + this.nextRand() * 1.6;
+              m.vx = m.worldSpace ? (isStorm ? 24 : 4) + (this.nextRand() - 0.4) * 6 : (isStorm ? 75 : 12) + (this.nextRand() - 0.4) * 18;
+              m.vy = m.worldSpace ? 7 + this.nextRand() * 6 : 22 + this.nextRand() * 24;
+              m.size = m.worldSpace ? 0.85 + this.nextRand() * 0.5 : 2.2 + this.nextRand() * 1.6;
               m.freq = 1.8 + this.nextRand() * 1.3;
-              m.amp = 10 + this.nextRand() * 12;
-              m.alpha = 0.6 + this.nextRand() * 0.25;
+              m.amp = m.worldSpace ? 3.5 + this.nextRand() * 4 : 10 + this.nextRand() * 12;
+              m.alpha = 0.68 + this.nextRand() * 0.25;
             } else if (biome === 'canyon_desert') {
               m.kind = 2;
               m.x = -12;
@@ -4092,7 +4172,7 @@ export class OverlayRenderer {
               m.freq = 1.2 + this.nextRand();
               m.amp = 5 + this.nextRand() * 7;
               m.alpha = 0.35 + this.nextRand() * 0.25;
-            } else if (biome === 'alpine_glacier') {
+            } else if (biome === 'alpine_glacier' || biome === 'snowy_taiga') {
               m.kind = 3;
               m.vx = (isStorm ? 90 : 14) + (this.nextRand() - 0.4) * 20;
               m.vy = 32 + this.nextRand() * 34;
@@ -4134,11 +4214,56 @@ export class OverlayRenderer {
       const m = this.biomeMotes[i];
       if (!m.active) continue;
 
-      m.x += m.vx * dt - camDx + Math.cos(state.timeSec * m.freq + m.phase) * m.amp * dt;
-      m.y += m.vy * dt - camDy;
-      m.rot += m.rotSpeed * dt;
+      let drawX: number;
+      let drawY: number;
+      let fadeMul = 1;
+      let sizeScale = 1;
 
-      if (m.x < -32 || m.x > this.width + 32 || m.y < -40 || m.y > this.height + 32) {
+      if (m.worldSpace) {
+        if (!m.landed) {
+          const prevY = m.y;
+          m.x += m.vx * dt + Math.cos(state.timeSec * m.freq + m.phase) * m.amp * dt;
+          m.y += m.vy * dt;
+          m.rot += m.rotSpeed * dt;
+          if (state.sampleMat) {
+            const hit = state.sampleMat(Math.floor(m.x), Math.floor(m.y));
+            // Land on solid terrain or water (pass through Air=0, Leaves=27, CherryLeaves=52, Wood=25/26, Torch/Walls=49/50/51)
+            if (
+              hit !== 0 &&
+              hit !== 27 &&
+              hit !== 52 &&
+              hit !== 53 &&
+              hit !== 25 &&
+              hit !== 26 &&
+              hit !== 49 &&
+              hit !== 50 &&
+              hit !== 51
+            ) {
+              m.y = prevY;
+              m.landed = true;
+              m.restAge = 0;
+            }
+          }
+        } else {
+          m.restAge += dt;
+          if (m.restAge >= 2.2) {
+            m.active = false;
+            continue;
+          }
+          fadeMul = 1 - m.restAge / 2.2;
+        }
+        drawX = (m.x - state.cameraX) * state.zoom + this.width * 0.5;
+        drawY = (m.y - state.cameraY) * state.zoom + this.height * 0.5;
+        sizeScale = state.zoom;
+      } else {
+        m.x += m.vx * dt - camDx + Math.cos(state.timeSec * m.freq + m.phase) * m.amp * dt;
+        m.y += m.vy * dt - camDy;
+        m.rot += m.rotSpeed * dt;
+        drawX = m.x;
+        drawY = m.y;
+      }
+
+      if (drawX < -32 || drawX > this.width + 32 || drawY < -40 || drawY > this.height + 32) {
         m.active = false;
         continue;
       }
@@ -4156,22 +4281,25 @@ export class OverlayRenderer {
                   ? AURORA_MOTE_COLORS
                   : m.kind === 6
                     ? CHERRY_MOTE_COLORS
-                    : BARREN_MOTE_COLORS;
+                    : m.kind === 7
+                      ? AUTUMN_MOTE_COLORS
+                      : BARREN_MOTE_COLORS;
 
-      ctx.globalAlpha = m.alpha * Math.max(0.15, altFactor);
+      ctx.globalAlpha = m.alpha * fadeMul * Math.max(0.15, altFactor);
       ctx.fillStyle = palette[m.colorIdx & 3];
 
-      if (m.kind === 0 || m.kind === 1 || m.kind === 6) {
+      const sz = m.size * sizeScale;
+      if (m.kind === 0 || m.kind === 1 || m.kind === 6 || m.kind === 7) {
         // Fluttering leaf / pine needle / cherry petal
         ctx.save();
-        ctx.translate(m.x, m.y);
-        ctx.rotate(m.rot + Math.sin(state.timeSec * m.freq + m.phase) * 0.55);
-        const w = m.kind === 1 ? m.size * 1.6 : m.size * 1.3;
-        const h = m.kind === 1 ? m.size * 0.45 : m.size * 0.78;
+        ctx.translate(drawX, drawY);
+        ctx.rotate(m.landed ? m.rot : m.rot + Math.sin(state.timeSec * m.freq + m.phase) * 0.55);
+        const w = m.kind === 1 ? sz * 1.6 : sz * 1.3;
+        const h = m.kind === 1 ? sz * 0.45 : sz * 0.78;
         ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
         ctx.restore();
       } else {
-        ctx.fillRect(Math.round(m.x), Math.round(m.y), m.size, m.size);
+        ctx.fillRect(Math.round(drawX), Math.round(drawY), sz, sz);
       }
     }
     ctx.restore();

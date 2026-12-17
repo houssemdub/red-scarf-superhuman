@@ -4,6 +4,11 @@ All notable changes to **Red Scarf: Superhuman** are documented in this file.
 
 ## [Unreleased]
 
+- **Frozen Taiga (`snowy_taiga`) & Richer Biomes:** Added `snowy_taiga`, `bamboo_forest`, `autumn_woods`, `swamp`, and `redwood_highlands` with biome-specific ground cover (ferns, autumn leaf litter, sakura petals, glowing moss, dry scrub, frost grass, and ash piles) and `Mat.AUTUMN_LEAVES` (`54` materials total).
+- **Snowline & Water Fixes:** Restricted snow to cold biomes (`snowy_taiga`, `alpine_glacier` peaks `sy < -95`, `aurora` ridges `sy < -55`), lowered `Mat.WATER` `tempLow` to `-8°C`, set meltwater from snow/ice to `>= 14°C`, and removed the pale ice-like `upOpen` tint from water waves/splashes.
+- **World-Space Ground-Colliding Falling Leaves:** Canopy-spawned leaves and sakura petals now simulate in world space, collide with solid terrain/water, and rest briefly on the ground before fading.
+- **Structure/Tree Separation:** Skipped spawning trees and surface props within fixed structure footprints so trees are never sliced in half.
+
 - **World Gen Settings Tab (`Esc`):** Added full world-generation controls in Settings (`World Seed` + Randomize, `Terrain Relief`, `Cave Density`, `Foliage & Trees`, `Cloud Density`, `Asteroid & Space Density`, `Ore & Oil Richness`).
 - **9 Pixel-Art Landmark Structures & `B` Structure Spawner:** Added ground-anchored (`anchorFoundation`) pixel-art structures across the surface (Ruined Watchtower, Lumen Shrine, Sandstone Arch, Timber Outpost, Guard Tower, Stone Castle, Big Striped Tent, Wooden Gallows, and the 240×140 **Grand Citadel** with underground crypt) plus a **Structures** spawner in the `B` Sandbox Tools drawer.
 - **Non-Blocking Materials (`Mat.TORCH`, `Mat.WALL_STONE`, `Mat.WALL_WOOD`, `Mat.CHERRY_LEAVES`, `Mat.HARDWOOD`, `Mat.SOFTWOOD`):** Interior castle walls and torches no longer block hero flight or burn surroundings, and players pass through tree trunks like Terraria/Starbound.

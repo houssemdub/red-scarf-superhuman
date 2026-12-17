@@ -317,9 +317,9 @@ void main() {
   if (matId == 14) {
     float wave = sin(worldPos.x * 0.19 + u_timeSec * 3.1 + sin(worldPos.y * 0.12) * 1.5);
     float shimmer = 0.5 + 0.5 * wave;
-    vec3 waterTint = col * (0.86 + shimmer * 0.26);
+    vec3 waterTint = col * (0.86 + shimmer * 0.22);
     if (upOpen) {
-      waterTint = mix(waterTint, vec3(0.84, 0.95, 1.0), 0.38 + shimmer * 0.22);
+      waterTint = mix(waterTint, col * 1.18, 0.25 + shimmer * 0.15);
     }
     col = mix(backdrop, waterTint, 0.80);
   }

@@ -89,6 +89,11 @@ type SurfaceBiome =
   | 'aurora'
   | 'barren'
   | 'cherry'
+  | 'bamboo_forest'
+  | 'autumn_woods'
+  | 'swamp'
+  | 'redwood_highlands'
+  | 'snowy_taiga'
   | 'ocean';
 
 interface SurfaceWeights {
@@ -99,6 +104,11 @@ interface SurfaceWeights {
   aurora: number;
   barren: number;
   cherry: number;
+  bamboo: number;
+  autumn: number;
+  swamp: number;
+  redwood: number;
+  taiga: number;
   ocean: number;
   dominant: SurfaceBiome;
 }
@@ -106,8 +116,8 @@ interface SurfaceWeights {
 function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
   const sx = wx * 0.00055;
   // Spawn meadow bias around wx = 0 so initial landing & campsite are always pleasant sunlit meadow
-  const spawnFactor = Math.exp(-(wx * wx) / (260 * 260));
-  const awayFromSpawn = smoothstep(140, 260, Math.abs(wx));
+  const spawnFactor = Math.exp(-(wx * wx) / (200 * 200));
+  const awayFromSpawn = smoothstep(130, 220, Math.abs(wx));
 
   const continental = ctx.continental.fbm(sx, 1.3, 3) + 0.55 * spawnFactor;
   const temp = ctx.temperature.fbm(sx + 17.4, -4.1, 3) * (1 - 0.8 * spawnFactor);
@@ -115,6 +125,11 @@ function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
   const auroraBand = ctx.cloud.fbm(sx * 0.8 + 41.7, -13.5, 2);
   const barrenPocket = ctx.core.fbm(sx * 1.15 - 19.3, 6.4, 2);
   const cherryPocket = ctx.cloud.fbm(sx * 1.1 + 7.2, 11.4, 2);
+  const bambooPocket = ctx.ore.fbm(sx * 0.95 - 31.1, 4.8, 2);
+  const autumnPocket = ctx.oil.fbm(sx * 0.9 + 27.3, -8.2, 2);
+  const swampPocket = ctx.caveA.fbm(sx * 1.05 + 14.6, 19.1, 2);
+  const redwoodPocket = ctx.caveB.fbm(sx * 0.85 - 22.7, -16.4, 2);
+  const taigaPocket = ctx.space.fbm(sx * 0.9 + 9.1, 3.7, 2);
 
   // Crisp coastal drop-off ocean blend from continentalness
   const ocean = 1 - smoothstep(-0.3, -0.08, continental);
@@ -126,13 +141,44 @@ function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
   const canyonRaw = smoothstep(0.08, 0.34, temp) * smoothstep(0.18, -0.14, moist);
   const barrenRaw = smoothstep(0.06, 0.28, barrenPocket) * smoothstep(0.16, -0.16, moist) * awayFromSpawn;
   const cherryRaw = smoothstep(0.05, 0.28, cherryPocket) * smoothstep(-0.18, 0.12, temp) * smoothstep(0.26, -0.04, temp) * awayFromSpawn;
+  const bambooRaw = smoothstep(-0.02, 0.2, bambooPocket) * smoothstep(-0.14, 0.14, moist) * smoothstep(-0.2, 0.12, temp) * awayFromSpawn;
+  const autumnRaw = smoothstep(0.05, 0.28, autumnPocket) * smoothstep(-0.22, 0.10, temp) * smoothstep(0.20, -0.12, temp) * awayFromSpawn;
+  const swampRaw = smoothstep(0.06, 0.28, swampPocket) * smoothstep(0.02, 0.32, moist) * awayFromSpawn;
+  const redwoodRaw = smoothstep(0.06, 0.28, redwoodPocket) * smoothstep(-0.04, 0.28, moist) * smoothstep(0.18, -0.18, temp) * awayFromSpawn;
+  const taigaRaw = smoothstep(-0.03, -0.20, temp) * smoothstep(-0.08, 0.16, taigaPocket) * awayFromSpawn;
   const forestRaw = smoothstep(0.05, 0.32, moist) * smoothstep(-0.32, -0.05, temp);
   const meadowRaw = Math.max(
     0.08,
-    1 - Math.min(1, alpineRaw * 0.95 + auroraRaw * 0.95 + canyonRaw * 0.95 + barrenRaw * 0.95 + cherryRaw * 0.9 + forestRaw * 0.85)
+    1 -
+      Math.min(
+        1,
+        alpineRaw * 0.95 +
+          auroraRaw * 0.95 +
+          canyonRaw * 0.95 +
+          barrenRaw * 0.95 +
+          cherryRaw * 0.9 +
+          bambooRaw * 0.9 +
+          autumnRaw * 0.9 +
+          swampRaw * 0.9 +
+          redwoodRaw * 0.9 +
+          taigaRaw * 0.92 +
+          forestRaw * 0.85
+      )
   );
 
-  const landSum = alpineRaw + auroraRaw + canyonRaw + barrenRaw + cherryRaw + forestRaw + meadowRaw;
+  const landSum =
+    alpineRaw +
+    auroraRaw +
+    canyonRaw +
+    barrenRaw +
+    cherryRaw +
+    bambooRaw +
+    autumnRaw +
+    swampRaw +
+    redwoodRaw +
+    taigaRaw +
+    forestRaw +
+    meadowRaw;
   const inv = landSum > 0 ? land / landSum : 0;
 
   const meadow = meadowRaw * inv;
@@ -142,6 +188,11 @@ function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
   const aurora = auroraRaw * inv;
   const barren = barrenRaw * inv;
   const cherry = cherryRaw * inv;
+  const bamboo = bambooRaw * inv;
+  const autumn = autumnRaw * inv;
+  const swamp = swampRaw * inv;
+  const redwood = redwoodRaw * inv;
+  const taiga = taigaRaw * inv;
 
   let dominant: SurfaceBiome = 'meadow';
   let best = meadow;
@@ -169,11 +220,31 @@ function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
     best = cherry;
     dominant = 'cherry';
   }
+  if (bamboo > best) {
+    best = bamboo;
+    dominant = 'bamboo_forest';
+  }
+  if (autumn > best) {
+    best = autumn;
+    dominant = 'autumn_woods';
+  }
+  if (swamp > best) {
+    best = swamp;
+    dominant = 'swamp';
+  }
+  if (redwood > best) {
+    best = redwood;
+    dominant = 'redwood_highlands';
+  }
+  if (taiga > best) {
+    best = taiga;
+    dominant = 'snowy_taiga';
+  }
   if (ocean > best) {
     dominant = 'ocean';
   }
 
-  return { meadow, forest, canyon, alpine, aurora, barren, cherry, ocean, dominant };
+  return { meadow, forest, canyon, alpine, aurora, barren, cherry, bamboo, autumn, swamp, redwood, taiga, ocean, dominant };
 }
 
 function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): number {
@@ -221,6 +292,11 @@ function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): nu
     w.aurora * hAurora +
     w.barren * hBarren +
     w.cherry * hMeadow +
+    w.bamboo * (hForest - 4) +
+    w.autumn * hForest +
+    w.swamp * (Y_SEA_LEVEL - 8 + nBroad * 6 + nDetail * 3) +
+    w.redwood * (hAlpine * 0.45 + hForest * 0.55) +
+    w.taiga * (hAlpine * 0.28 + hForest * 0.72) +
     w.ocean * hOcean
   );
 }
@@ -274,6 +350,11 @@ const BIOME_PREVIEW_COLORS: Readonly<Record<BiomeId, string>> = {
   aurora: '#348c86',
   barren: '#4a4648',
   cherry: '#e89ab8',
+  bamboo_forest: '#4b8f4e',
+  autumn_woods: '#c96b2b',
+  swamp: '#3a5743',
+  redwood_highlands: '#2e4d2c',
+  snowy_taiga: '#d8e8f0',
   ocean: '#1c4f8a',
   caverns: '#282b36',
   moss_grotto: '#1f6e52',
@@ -1103,6 +1184,80 @@ function stampDeadSnag(
   }
 }
 
+function stampBambooStalk(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  const lean = (treeHash & 1) === 0 ? 1 : -1;
+  for (let dy = -1; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const sway = dy > 10 ? Math.round(((dy - 10) / height) * 2 * lean) : 0;
+    const sx = tx + sway;
+    // Alternating bamboo nodes every 5 cells
+    const isNode = dy > 2 && dy % 5 === 0;
+    stampCell(cells, x0, y0, sx, wy, isNode ? Mat.HARDWOOD : Mat.SOFTWOOD);
+    if (dy < 8) stampCell(cells, x0, y0, sx + 1, wy, Mat.SOFTWOOD);
+    if (isNode && dy > height * 0.45) {
+      const side = ((dy / 5 + treeHash) & 1) === 0 ? 1 : -1;
+      for (let k = 1; k <= 4; k++) {
+        stampCell(cells, x0, y0, sx + side * k, wy - (k >> 1), Mat.LEAVES, undefined, true);
+      }
+    }
+  }
+  // Feathery bamboo crown
+  const topX = tx + 2 * lean;
+  const topY = surfY - height;
+  for (let dy = -3; dy <= 2; dy++) {
+    for (let dx = -4; dx <= 4; dx++) {
+      if (dx * dx + dy * dy * 2 <= 18) {
+        stampCell(cells, x0, y0, topX + dx, topY + dy, Mat.LEAVES, undefined, true);
+      }
+    }
+  }
+}
+
+function stampSwampCypress(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  // Wide flared buttress trunk for marshy soil
+  for (let dy = -3; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const flare = dy <= 2 ? 3 : dy <= 6 ? 1 : 0;
+    for (let dx = -1 - flare; dx <= 1 + flare; dx++) {
+      stampCell(cells, x0, y0, tx + dx, wy, Mat.HARDWOOD);
+    }
+  }
+  stampTreeRoots(cells, x0, y0, tx, surfY, 3, Mat.HARDWOOD, treeHash);
+  // Broad flat cypress canopy with hanging Spanish moss / vines
+  const topY = surfY - height;
+  for (let dy = -4; dy <= 2; dy++) {
+    const halfW = 13 - Math.abs(dy) * 2;
+    for (let dx = -halfW; dx <= halfW; dx++) {
+      if ((hash2D(tx + dx, topY + dy, treeHash) & 7) === 0 && Math.abs(dx) > halfW - 3) continue;
+      stampCell(cells, x0, y0, tx + dx, topY + dy, Mat.LEAVES, undefined, true);
+    }
+  }
+  for (let dx = -11; dx <= 11; dx += 3) {
+    const vh = hashInt(tx + dx, treeHash ^ 0x53a9);
+    if ((vh & 3) > 1) continue;
+    const len = 5 + ((vh >>> 3) % 10);
+    for (let k = 1; k <= len; k++) {
+      stampCell(cells, x0, y0, tx + dx, topY + 2 + k, Mat.VINE, undefined, true);
+    }
+  }
+}
+
 function stampThermalVent(
   cells: Uint32Array,
   x0: number,
@@ -1487,6 +1642,25 @@ export const STRUCTURE_NAMES = [
   'Grand Citadel',
 ] as const;
 
+const STRUCTURE_SLOT_W = 340;
+
+function isNearFixedStructure(ctx: SeedContext, seed: number, wx: number, margin = 18): boolean {
+  const firstSlot = Math.floor((wx - 140 - margin) / STRUCTURE_SLOT_W);
+  const lastSlot = Math.floor((wx + 140 + margin) / STRUCTURE_SLOT_W);
+  for (let slot = firstSlot; slot <= lastSlot; slot++) {
+    const h = hashInt(slot, seed ^ 0x57a0);
+    if ((h & 0xff) > 142) continue;
+    const cx = slot * STRUCTURE_SLOT_W + 80 + ((h >>> 8) % (STRUCTURE_SLOT_W - 160));
+    if (cx >= -100 && cx <= 130) continue;
+    const w = computeSurfaceWeights(ctx, cx);
+    if (w.ocean > 0.45 || w.alpine > 0.18) continue;
+    const kind = (h >>> 16) % 9;
+    const halfW = kind === 8 ? 124 : 33;
+    if (Math.abs(wx - cx) <= halfW + margin) return true;
+  }
+  return false;
+}
+
 function stampFixedStructures(
   cells: Uint32Array,
   seed: number,
@@ -1497,7 +1671,7 @@ function stampFixedStructures(
   y1: number,
   terrainScale: number
 ): void {
-  const SLOT_W = 520;
+  const SLOT_W = STRUCTURE_SLOT_W;
   const firstSlot = Math.floor((x0 - 140) / SLOT_W);
   const lastSlot = Math.floor((x1 + 140) / SLOT_W);
 
@@ -1515,13 +1689,13 @@ function stampFixedStructures(
 
   for (let slot = firstSlot; slot <= lastSlot; slot++) {
     const h = hashInt(slot, seed ^ 0x57a0);
-    if ((h & 0xff) > 96) continue; // ~37% of slots have a landmark structure
+    if ((h & 0xff) > 142) continue; // ~55% of slots have a landmark structure
 
     const cx = slot * SLOT_W + 80 + ((h >>> 8) % (SLOT_W - 160));
     if (cx >= -100 && cx <= 130) continue; // keep spawn glade clear
 
     const w = computeSurfaceWeights(ctx, cx);
-    if (w.ocean > 0.45 || w.alpine > 0.35) continue; // skip deep ocean & alpine glacier tarns
+    if (w.ocean > 0.45 || w.alpine > 0.18) continue; // skip deep ocean & alpine glacier tarns
     const sy = computeSurfaceYFromContext(ctx, cx, w, terrainScale);
     if (y0 > sy + 40 || y1 < sy - 150) continue;
 
@@ -2740,12 +2914,12 @@ export function generateChunk(
       if (wy < sy) {
         // Ocean water column up to Y_SEA_LEVEL
         if (biome === 'ocean' && wy >= Y_SEA_LEVEL) {
-          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 16);
+          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 20);
           continue;
         }
         // Meadow natural ponds & streams (strictly outside spawn clearing)
         if (biome === 'meadow' && Math.abs(wx) > 40 && sy > Y_SEA_LEVEL - 6 && wy >= Y_SEA_LEVEL - 6) {
-          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 18);
+          cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 20);
           continue;
         }
         // Canyon desert oasis pools
@@ -2755,8 +2929,8 @@ export function generateChunk(
         }
         // Alpine glacier frozen tarns inside bowls (flat water surface, ice cap on top)
         if (biome === 'alpine_glacier' && glacierTops !== null && wy >= glacierTops[lx]) {
-          const isIceCap = wy < glacierTops[lx] + GLACIER_ICE_CAP;
-          cells[rowOff | lx] = makeCell(isIceCap ? Mat.ICE : Mat.WATER, wx, wy, isIceCap ? -14 : 4);
+          const isIceCap = glacierTops[lx] < -95 && wy < glacierTops[lx] + GLACIER_ICE_CAP;
+          cells[rowOff | lx] = makeCell(isIceCap ? Mat.ICE : Mat.WATER, wx, wy, isIceCap ? -14 : 20);
           continue;
         }
         continue;
@@ -2921,7 +3095,7 @@ export function generateChunk(
           } else if (wy >= Y_CAVES_START + 40 && wy < 1160 && aquiferZone[lx] > 0.16) {
             // Underground aquifers nestled in lower cavern floors
             if (((wy % 164) + 164) % 164 > aquiferLevel[lx] + 24) {
-              cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 14);
+              cells[rowOff | lx] = makeCell(Mat.WATER, wx, wy, 20);
               continue;
             }
           }
@@ -2999,15 +3173,15 @@ export function generateChunk(
             mat = ((bandY >> 3) & 7) === 3 ? Mat.GRANITE : Mat.SANDSTONE;
           }
         } else if (biome === 'alpine_glacier') {
-          if (sy < -10 && depth < 8) {
+          if (sy < -95 && depth < 7) {
             mat = Mat.SNOW;
-            tempOverride = -8;
-          } else if (sy < -10 && depth < 13 && (hash2D(wx, wy, seed) & 3) === 0) {
+            tempOverride = -6;
+          } else if (sy < -95 && depth < 12 && (hash2D(wx, wy, seed) & 3) === 0) {
             mat = Mat.ICE;
-            tempOverride = -14;
+            tempOverride = -10;
           } else {
             mat = Mat.GRANITE;
-            if (sy < -10) tempOverride = -6;
+            if (sy < -10) tempOverride = 1;
           }
         } else if (biome === 'aurora') {
           const ah = hash2D(wx, wy, seed ^ 0xa040);
@@ -3016,9 +3190,12 @@ export function generateChunk(
               mat = Mat.LUMEN_CRYSTAL;
             } else if (depth <= 1 && (ah & 31) === 1) {
               mat = Mat.GLOWING_MOSS;
-            } else {
+            } else if (sy < -55) {
               mat = Mat.SNOW;
-              tempOverride = -6;
+              tempOverride = -4;
+            } else {
+              mat = depth === 0 ? Mat.GRASS : Mat.TOPSOIL;
+              tempOverride = 2;
             }
           } else if (depth < 11) {
             if ((ah & 63) === 2) {
@@ -3027,15 +3204,45 @@ export function generateChunk(
               mat = Mat.GLOWING_MOSS;
             } else {
               mat = Mat.TOPSOIL;
-              tempOverride = -3;
+              tempOverride = 2;
             }
           } else {
             mat = Mat.GRANITE;
-            tempOverride = -2;
+            tempOverride = 2;
+          }
+        } else if (biome === 'snowy_taiga') {
+          if (depth < 3) {
+            mat = Mat.SNOW;
+            tempOverride = -5;
+          } else if (depth < 9) {
+            mat = (hash2D(wx, wy, seed ^ 0x7a16a) & 7) === 0 ? Mat.GRAVEL : Mat.TOPSOIL;
+            tempOverride = 1;
+          } else {
+            mat = Mat.GRANITE;
+            tempOverride = 2;
           }
         } else if (biome === 'cherry') {
           if (depth === 0) {
             mat = (hash2D(wx, wy, seed ^ 0xc4e4) & 3) === 0 ? Mat.CHERRY_LEAVES : Mat.GRASS;
+          } else if (depth < 6) {
+            mat = Mat.TOPSOIL;
+          }
+        } else if (biome === 'autumn_woods') {
+          if (depth === 0) {
+            mat = (hash2D(wx, wy, seed ^ 0xa070) & 3) === 0 ? Mat.AUTUMN_LEAVES : Mat.GRASS;
+          } else if (depth < 6) {
+            mat = Mat.TOPSOIL;
+          }
+        } else if (biome === 'swamp') {
+          if (depth === 0) {
+            const sh = hash2D(wx, wy, seed ^ 0x5a30);
+            mat = (sh & 7) === 0 ? Mat.GLOWING_MOSS : (sh & 1) === 0 ? Mat.MUD : Mat.GRASS;
+          } else if (depth < 8) {
+            mat = Mat.MUD;
+          }
+        } else if (biome === 'bamboo_forest' || biome === 'redwood_highlands') {
+          if (depth === 0) {
+            mat = Mat.GRASS;
           } else if (depth < 6) {
             mat = Mat.TOPSOIL;
           }
@@ -3198,6 +3405,33 @@ export function generateChunk(
             const mat = (fh & 3) === 0 ? Mat.LUMEN_CRYSTAL : Mat.GLOWING_MOSS;
             stampCell(cells, x0, y0, wx, sy - 1, mat, undefined, true);
           }
+        } else if (sy <= Y_SEA_LEVEL - 4) {
+          // Rich biome ground cover: ferns, petals, leaf litter, grass blades, dry scrub, ash piles
+          const fh = hashInt(wx, seed ^ 0xc0fe12);
+          const r = (fh & 0xffff) / 65536;
+          const tall = ((fh >>> 16) & 3) === 0;
+          if (biome === 'cherry' && r < 0.10 * foliageDensity) {
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.CHERRY_LEAVES, undefined, true);
+          } else if (biome === 'autumn_woods' && r < 0.12 * foliageDensity) {
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.AUTUMN_LEAVES, undefined, true);
+            if (tall) stampCell(cells, x0, y0, wx, sy - 2, Mat.AUTUMN_LEAVES, undefined, true);
+          } else if ((biome === 'bamboo_forest' || biome === 'redwood_highlands') && r < 0.14 * foliageDensity) {
+            // Fern fronds
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.LEAVES, undefined, true);
+            if (tall) stampCell(cells, x0 , y0, wx + 1, sy - 2, Mat.LEAVES, undefined, true);
+          } else if (biome === 'swamp' && r < 0.10 * foliageDensity) {
+            stampCell(cells, x0, y0, wx, sy - 1, tall ? Mat.GLOWING_MOSS : Mat.VINE, undefined, true);
+          } else if (biome === 'canyon_desert' && r < 0.025 * foliageDensity) {
+            // Dry desert scrub
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.SOFTWOOD, undefined, true);
+            stampCell(cells, x0, y0, wx + 1, sy - 1, Mat.SOFTWOOD, undefined, true);
+            if (tall) stampCell(cells, x0, y0, wx, sy - 2, Mat.LEAVES, undefined, true);
+          } else if (biome === 'snowy_taiga' && r < 0.04 * foliageDensity) {
+            // Frost-bitten grass blades poking out of the snow
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.VINE, undefined, true);
+          } else if (biome === 'barren' && r < 0.03) {
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.ASH, undefined, true);
+          }
         }
       }
     }
@@ -3212,6 +3446,7 @@ export function generateChunk(
       const tx = s * treeSlotW + 3 + ((h >>> 16) % (treeSlotW - 6));
       // Keep Spawn Homestead glade (-50..+80) free of random trees
       if (tx >= -50 && tx <= 80) continue;
+      if (isNearFixedStructure(ctx, seed, tx, 22)) continue;
 
       const w = computeSurfaceWeights(ctx, tx);
       const biome = w.dominant;
@@ -3219,7 +3454,7 @@ export function generateChunk(
 
       const roll = (h & 0xffff) / 65536;
       if (biome === 'meadow' && sy <= Y_SEA_LEVEL - 7) {
-        if (roll < 0.30 * foliageDensity) {
+        if (roll < 0.48 * foliageDensity) {
           const kindRoll = (h >>> 16) % 10;
           if (kindRoll < 6) {
             const height = 28 + ((h >>> 8) % 15); // 28..42
@@ -3232,7 +3467,7 @@ export function generateChunk(
           }
         }
       } else if (biome === 'forest' && sy <= Y_SEA_LEVEL - 5) {
-        if (roll < 0.56 * foliageDensity) {
+        if (roll < 0.72 * foliageDensity) {
           const kindRoll = (h >>> 24) % 10;
           if (kindRoll < 4) {
             // Tall pine
@@ -3275,7 +3510,7 @@ export function generateChunk(
           stampFrostPine(cells, x0, y0, tx, sy, height, h);
         }
       } else if (biome === 'aurora' && sy <= Y_SEA_LEVEL - 4) {
-        if (roll < 0.32 * foliageDensity) {
+        if (roll < 0.48 * foliageDensity) {
           if (((h >>> 20) % 3) === 0) {
             const height = 28 + ((h >>> 8) % 12); // 28..39
             stampAuroraWillow(cells, x0, y0, tx, sy, height, h);
@@ -3285,10 +3520,49 @@ export function generateChunk(
           }
         }
       } else if (biome === 'cherry' && sy <= Y_SEA_LEVEL - 4) {
-        if (roll < 0.38 * foliageDensity) {
+        if (roll < 0.55 * foliageDensity) {
           const height = 28 + ((h >>> 8) % 14); // 28..41
           const canopyR = 11 + ((h >>> 16) % 5); // 11..15
           stampOakTree(cells, x0, y0, tx, sy, height, canopyR, 3, Mat.HARDWOOD, false, h, Mat.CHERRY_LEAVES);
+        }
+      } else if (biome === 'autumn_woods' && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.55 * foliageDensity) {
+          if (((h >>> 20) % 3) === 0) {
+            const height = 26 + ((h >>> 8) % 14);
+            stampBirchTree(cells, x0, y0, tx, sy, height, h);
+          } else {
+            const height = 30 + ((h >>> 8) % 16);
+            stampOakTree(cells, x0, y0, tx, sy, height, 11 + ((h >>> 16) % 5), 3, Mat.HARDWOOD, false, h, Mat.AUTUMN_LEAVES);
+          }
+        }
+      } else if (biome === 'bamboo_forest' && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.72 * foliageDensity) {
+          const count = 2 + ((h >>> 20) & 1);
+          for (let b = 0; b < count; b++) {
+            const bx = tx + (b - 1) * 5 + (((h >>> (b * 3)) & 3) - 1);
+            const height = 26 + (((h >>> (8 + b * 2)) % 18));
+            stampBambooStalk(cells, x0, y0, bx, sy, height, h ^ (b * 97));
+          }
+        }
+      } else if (biome === 'swamp' && sy <= Y_SEA_LEVEL + 2) {
+        if (roll < 0.46 * foliageDensity) {
+          const height = 24 + ((h >>> 8) % 14);
+          stampSwampCypress(cells, x0, y0, tx, sy, height, h);
+        }
+      } else if (biome === 'snowy_taiga' && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.62 * foliageDensity) {
+          if (((h >>> 20) % 5) < 3) {
+            const height = 30 + ((h >>> 8) % 20);
+            stampFrostPine(cells, x0, y0, tx, sy, height, h);
+          } else {
+            const height = 36 + ((h >>> 8) % 22);
+            stampConiferTree(cells, x0, y0, tx, sy, height, 3, h);
+          }
+        }
+      } else if (biome === 'redwood_highlands' && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.72 * foliageDensity) {
+          const height = 52 + ((h >>> 8) % 24); // 52..75 towering ancient redwoods
+          stampConiferTree(cells, x0, y0, tx, sy, height, 4 + ((h >>> 20) & 1), h);
         }
       } else if (biome === 'barren' && sy <= Y_SEA_LEVEL - 2) {
         if (roll < 0.08 * foliageDensity) {
@@ -3309,25 +3583,65 @@ export function generateChunk(
       stampConiferTree(cells, x0, y0, 86, syRight, 46, 4, hashInt(86, seed ^ 0xca41));
     }
 
-    // 2c. Rare meadow boulders & forest fallen timber (wide world-space slots)
-    const propSlotW = 64;
+    // 2c. Biome-specific surface scatter (bushes, boulders, fallen timber, reeds, spires, crystals)
+    const propSlotW = 34;
     const pSlot0 = Math.floor((x0 - 20) / propSlotW);
     const pSlot1 = Math.floor((x1 + 20) / propSlotW);
     for (let s = pSlot0; s <= pSlot1; s++) {
       const ph = hashInt(s, seed ^ 0xb01de4);
-      const px = s * propSlotW + 12 + ((ph >>> 12) % (propSlotW - 24));
-      if (px >= -46 && px <= 46) continue;
+      const px = s * propSlotW + 8 + ((ph >>> 12) % (propSlotW - 16));
+      if (px >= -52 && px <= 76) continue;
+      if (isNearFixedStructure(ctx, seed, px, 10)) continue;
       const w = computeSurfaceWeights(ctx, px);
       const sy = computeSurfaceYFromContext(ctx, px, w);
       const roll = (ph & 0xffff) / 65536;
 
-      if (w.dominant === 'meadow' && sy <= Y_SEA_LEVEL - 4 && roll < 0.16) {
-        const rx = 3 + ((ph >>> 8) % 3);
-        const ry = 2 + ((ph >>> 10) % 2);
-        stampMeadowBoulder(cells, x0, y0, px, sy, rx, ry, ph);
-      } else if (w.dominant === 'forest' && sy <= Y_SEA_LEVEL - 5 && roll < 0.18) {
-        const len = 8 + ((ph >>> 8) % 9);
-        stampFallenLog(cells, x0, y0, px, sy, len, ph);
+      if ((w.dominant === 'meadow' || w.dominant === 'cherry' || w.dominant === 'autumn_woods') && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.24) {
+          stampMeadowBoulder(cells, x0, y0, px, sy, 3 + ((ph >>> 8) % 3), 2 + ((ph >>> 10) % 2), ph);
+        } else if (roll < 0.24 + 0.34 * foliageDensity) {
+          const bushMat =
+            w.dominant === 'cherry' ? Mat.CHERRY_LEAVES : w.dominant === 'autumn_woods' ? Mat.AUTUMN_LEAVES : Mat.LEAVES;
+          const bw = 3 + ((ph >>> 6) % 3);
+          for (let dy = 1; dy <= 3; dy++) {
+            const hw = bw - (dy === 3 ? 1 : 0);
+            for (let dx = -hw; dx <= hw; dx++) {
+              stampCell(cells, x0, y0, px + dx, sy - dy, bushMat, undefined, true);
+            }
+          }
+        }
+      } else if ((w.dominant === 'forest' || w.dominant === 'redwood_highlands' || w.dominant === 'bamboo_forest' || w.dominant === 'snowy_taiga') && sy <= Y_SEA_LEVEL - 5) {
+        if (roll < 0.32 * foliageDensity) {
+          stampFallenLog(cells, x0, y0, px, sy, 8 + ((ph >>> 8) % 9), ph);
+        } else if (roll < 0.50) {
+          stampMeadowBoulder(cells, x0, y0, px, sy, 3 + ((ph >>> 8) % 3), 2, ph);
+        }
+      } else if (w.dominant === 'canyon_desert' && sy <= Y_SEA_LEVEL - 4 && roll < 0.32) {
+        const h = 6 + ((ph >>> 8) % 8);
+        for (let dy = 1; dy <= h; dy++) {
+          const hw = dy <= 2 ? 2 : 1;
+          for (let dx = -hw; dx <= hw; dx++) stampCell(cells, x0, y0, px + dx, sy - dy, Mat.SANDSTONE);
+        }
+      } else if (w.dominant === 'swamp' && sy <= Y_SEA_LEVEL + 2 && roll < 0.45 * foliageDensity) {
+        for (let r = -1; r <= 1; r++) {
+          const rh = 4 + ((ph >>> (r + 4)) & 3);
+          for (let dy = 1; dy <= rh; dy++) {
+            stampCell(cells, x0, y0, px + r * 2, sy - dy, dy === rh ? Mat.SOFTWOOD : Mat.LEAVES, undefined, true);
+          }
+        }
+      } else if (w.dominant === 'aurora' && sy <= Y_SEA_LEVEL - 4 && roll < 0.30) {
+        const mat = w.dominant === 'aurora' ? Mat.LUMEN_CRYSTAL : Mat.ICE;
+        const h = 4 + ((ph >>> 8) % 5);
+        for (let dy = 1; dy <= h; dy++) {
+          stampCell(cells, x0, y0, px, sy - dy, mat, w.dominant === 'aurora' ? 24 : -6);
+          if (dy <= 2) stampCell(cells, x0, y0, px + 1, sy - dy, mat, w.dominant === 'aurora' ? 24 : -6);
+        }
+      } else if (w.dominant === 'barren' && sy <= Y_SEA_LEVEL - 2 && roll < 0.32) {
+        const h = 5 + ((ph >>> 8) % 6);
+        for (let dy = 1; dy <= h; dy++) {
+          stampCell(cells, x0, y0, px, sy - dy, Mat.BASALT);
+          if (dy <= 3) stampCell(cells, x0, y0, px - 1, sy - dy, Mat.BASALT);
+        }
       }
     }
 

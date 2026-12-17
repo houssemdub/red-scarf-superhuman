@@ -61,9 +61,10 @@ export const enum Mat {
   WALL_STONE = 50,
   WALL_WOOD = 51,
   CHERRY_LEAVES = 52,
+  AUTUMN_LEAVES = 53,
 }
 
-export const MAT_COUNT = 53;
+export const MAT_COUNT = 54;
 
 export const enum StateKind {
   EMPTY = 0,
@@ -137,8 +138,8 @@ const DEFS: MaterialDef[] = [
   { id: Mat.BEDROCK, name: 'Bedrock', category: 'earth', state: StateKind.SOLID, color: '#0d0d12', silhouette: 1.0, emissive: 0, density: 9999, hardness: 0.99, conductivity: 0.1, electric: 0, tempHigh: 9999, stateHigh: Mat.BEDROCK, tempLow: -9999, stateLow: Mat.BEDROCK, breakInto: Mat.OBSIDIAN, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
 
   // Fluids & Gases
-  { id: Mat.WATER, name: 'Water', category: 'fluid', state: StateKind.LIQUID, color: '#2b82f6', silhouette: 0.0, emissive: 0.05, density: 1000, hardness: 0, conductivity: 0.45, electric: 0.65, tempHigh: 100, stateHigh: Mat.STEAM, tempLow: 0, stateLow: Mat.ICE, breakInto: Mat.WATER, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
-  { id: Mat.ICE, name: 'Ice', category: 'fluid', state: StateKind.SOLID, color: '#a5e8ff', silhouette: 0.0, emissive: 0.04, density: 917, hardness: 0.35, conductivity: 0.14, electric: 0, tempHigh: 1, stateHigh: Mat.WATER, tempLow: -9999, stateLow: Mat.ICE, breakInto: Mat.SNOW, maxSpan: 0, flammable: 0, defaultTemp: -15, viscosity: 1 },
+  { id: Mat.WATER, name: 'Water', category: 'fluid', state: StateKind.LIQUID, color: '#2b82f6', silhouette: 0.0, emissive: 0.05, density: 1000, hardness: 0, conductivity: 0.45, electric: 0.65, tempHigh: 100, stateHigh: Mat.STEAM, tempLow: -8, stateLow: Mat.ICE, breakInto: Mat.WATER, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
+  { id: Mat.ICE, name: 'Ice', category: 'fluid', state: StateKind.SOLID, color: '#a5e8ff', silhouette: 0.0, emissive: 0.04, density: 917, hardness: 0.35, conductivity: 0.14, electric: 0, tempHigh: 0, stateHigh: Mat.WATER, tempLow: -9999, stateLow: Mat.ICE, breakInto: Mat.SNOW, maxSpan: 0, flammable: 0, defaultTemp: -15, viscosity: 1 },
   { id: Mat.SNOW, name: 'Snow', category: 'fluid', state: StateKind.POWDER, color: '#eaf7ff', silhouette: 0.0, emissive: 0.08, density: 400, hardness: 0.05, conductivity: 0.15, electric: 0, tempHigh: 1, stateHigh: Mat.WATER, tempLow: -9999, stateLow: Mat.SNOW, breakInto: Mat.SNOW, maxSpan: 0, flammable: 0, defaultTemp: -8, viscosity: 1 },
   { id: Mat.STEAM, name: 'Steam', category: 'fluid', state: StateKind.GAS, color: '#d8e9f5', silhouette: 0.0, emissive: 0.06, density: 0.6, hardness: 0, conductivity: 0.12, electric: 0, tempHigh: 9999, stateHigh: Mat.STEAM, tempLow: 65, stateLow: Mat.CLOUD, breakInto: Mat.AIR, maxSpan: 0, flammable: 0, defaultTemp: 115, viscosity: 1 },
   { id: Mat.CLOUD, name: 'Cloud', category: 'fluid', state: StateKind.GAS, color: '#eef4fa', silhouette: 0.0, emissive: 0.12, density: 0.85, hardness: 0, conductivity: 0.08, electric: 0.15, tempHigh: 105, stateHigh: Mat.STEAM, tempLow: -9999, stateLow: Mat.CLOUD, breakInto: Mat.AIR, maxSpan: 0, flammable: 0, defaultTemp: 10, viscosity: 2 },
@@ -184,6 +185,7 @@ const DEFS: MaterialDef[] = [
   { id: Mat.WALL_STONE, name: 'Stone Backwall', category: 'earth', state: StateKind.SOLID, color: '#332e3b', silhouette: 0.25, emissive: 0, density: 2400, hardness: 0.45, conductivity: 0.15, electric: 0, tempHigh: 1450, stateHigh: Mat.MAGMA, tempLow: -9999, stateLow: Mat.WALL_STONE, breakInto: Mat.GRAVEL, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
   { id: Mat.WALL_WOOD, name: 'Timber Backwall', category: 'flora', state: StateKind.SOLID, color: '#452c1e', silhouette: 0.22, emissive: 0, density: 600, hardness: 0.3, conductivity: 0.05, electric: 0, tempHigh: 900, stateHigh: Mat.ASH, tempLow: -9999, stateLow: Mat.WALL_WOOD, breakInto: Mat.ASH, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
   { id: Mat.CHERRY_LEAVES, name: 'Cherry Blossoms', category: 'flora', state: StateKind.SOLID, color: '#f5a3c7', silhouette: 0.38, emissive: 0.06, density: 280, hardness: 0.05, conductivity: 0.1, electric: 0, tempHigh: 220, stateHigh: Mat.FIRE, tempLow: -9999, stateLow: Mat.CHERRY_LEAVES, breakInto: Mat.AIR, maxSpan: 0, flammable: 0.65, defaultTemp: 20, viscosity: 1 },
+  { id: Mat.AUTUMN_LEAVES, name: 'Autumn Foliage', category: 'flora', state: StateKind.SOLID, color: '#df6b28', silhouette: 0.42, emissive: 0.03, density: 290, hardness: 0.05, conductivity: 0.1, electric: 0, tempHigh: 220, stateHigh: Mat.FIRE, tempLow: -9999, stateLow: Mat.AUTUMN_LEAVES, breakInto: Mat.AIR, maxSpan: 0, flammable: 0.7, defaultTemp: 20, viscosity: 1 },
 ];
 
 export const MATERIAL_DEFS: readonly MaterialDef[] = DEFS;

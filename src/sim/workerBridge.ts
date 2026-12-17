@@ -240,6 +240,7 @@ export class SimWorkerBridge implements WorldGridView {
       case Mat.SOFTWOOD:
       case Mat.LEAVES:
       case Mat.CHERRY_LEAVES:
+      case Mat.AUTUMN_LEAVES:
       case Mat.TORCH:
       case Mat.WALL_STONE:
       case Mat.WALL_WOOD:

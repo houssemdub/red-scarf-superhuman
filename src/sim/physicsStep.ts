@@ -464,10 +464,13 @@ export class PhysicsEngine {
         if (mat === Mat.WATER && nextMat === Mat.STEAM && (this.randU32() & 15) === 0) {
           this.pushEvent('boil', wx, wy, 0.4);
         }
+        // Meltwater from snow/ice/comet ice leaves as cool-but-liquid water, never at the bare melting
+        // point, so it cannot instantly refreeze or linger at 0-1°C.
+        const isMelt = nextMat === Mat.WATER && (mat === Mat.SNOW || mat === Mat.ICE || mat === Mat.COMET_ICE);
         const nextCell =
           nextMat === Mat.AIR
             ? 0
-            : packCell(nextMat, temp, hashVariant(wx, wy), 0, 0, this.tick & 1);
+            : packCell(nextMat, isMelt ? Math.max(temp, 14) : temp, hashVariant(wx, wy), 0, 0, this.tick & 1);
         this.chunks.setCell(wx, wy, nextCell);
         return nextCell;
       }
@@ -476,10 +479,13 @@ export class PhysicsEngine {
     if (temp <= MAT_TEMP_LOW[mat]) {
       const nextMat = MAT_STATE_LOW[mat];
       if (nextMat !== mat) {
+        // Meltwater from snow/ice/comet ice leaves as cool-but-liquid water, never at the bare melting
+        // point, so it cannot instantly refreeze or linger at 0-1°C.
+        const isMelt = nextMat === Mat.WATER && (mat === Mat.SNOW || mat === Mat.ICE || mat === Mat.COMET_ICE);
         const nextCell =
           nextMat === Mat.AIR
             ? 0
-            : packCell(nextMat, temp, hashVariant(wx, wy), 0, 0, this.tick & 1);
+            : packCell(nextMat, isMelt ? Math.max(temp, 14) : temp, hashVariant(wx, wy), 0, 0, this.tick & 1);
         this.chunks.setCell(wx, wy, nextCell);
         return nextCell;
       }
