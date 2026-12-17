@@ -2,6 +2,7 @@ import { CHUNK_CELLS, CHUNK_SIZE, hashVariant, packCell } from '../sim/cell.ts';
 import { Mat, MAT_DEFAULT_TEMP } from '../sim/materials.ts';
 import {
   type BiomeId,
+  type WorldGenConfig,
   Y_CAVES_START,
   Y_DEEP_CORE,
   Y_EXOSPHERE,
@@ -80,13 +81,24 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-type SurfaceBiome = 'meadow' | 'forest' | 'canyon_desert' | 'alpine_glacier' | 'ocean';
+type SurfaceBiome =
+  | 'meadow'
+  | 'forest'
+  | 'canyon_desert'
+  | 'alpine_glacier'
+  | 'aurora'
+  | 'barren'
+  | 'cherry'
+  | 'ocean';
 
 interface SurfaceWeights {
   meadow: number;
   forest: number;
   canyon: number;
   alpine: number;
+  aurora: number;
+  barren: number;
+  cherry: number;
   ocean: number;
   dominant: SurfaceBiome;
 }
@@ -95,28 +107,41 @@ function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
   const sx = wx * 0.00055;
   // Spawn meadow bias around wx = 0 so initial landing & campsite are always pleasant sunlit meadow
   const spawnFactor = Math.exp(-(wx * wx) / (260 * 260));
+  const awayFromSpawn = smoothstep(140, 260, Math.abs(wx));
 
   const continental = ctx.continental.fbm(sx, 1.3, 3) + 0.55 * spawnFactor;
   const temp = ctx.temperature.fbm(sx + 17.4, -4.1, 3) * (1 - 0.8 * spawnFactor);
   const moist = ctx.moisture.fbm(sx - 23.8, 9.2, 3) * (1 - 0.8 * spawnFactor);
+  const auroraBand = ctx.cloud.fbm(sx * 0.8 + 41.7, -13.5, 2);
+  const barrenPocket = ctx.core.fbm(sx * 1.15 - 19.3, 6.4, 2);
+  const cherryPocket = ctx.cloud.fbm(sx * 1.1 + 7.2, 11.4, 2);
 
   // Crisp coastal drop-off ocean blend from continentalness
   const ocean = 1 - smoothstep(-0.3, -0.08, continental);
   const land = 1 - ocean;
 
-  // Land biome weights driven by macro temperature & moisture
-  const alpineRaw = smoothstep(-0.08, -0.34, temp);
+  // Land biome weights driven by macro temperature, moisture, and regional bands
+  const alpineRaw = smoothstep(-0.08, -0.34, temp) * smoothstep(0.22, -0.08, auroraBand);
+  const auroraRaw = smoothstep(-0.06, -0.30, temp) * smoothstep(-0.08, 0.22, auroraBand) * awayFromSpawn;
   const canyonRaw = smoothstep(0.08, 0.34, temp) * smoothstep(0.18, -0.14, moist);
+  const barrenRaw = smoothstep(0.06, 0.28, barrenPocket) * smoothstep(0.16, -0.16, moist) * awayFromSpawn;
+  const cherryRaw = smoothstep(0.05, 0.28, cherryPocket) * smoothstep(-0.18, 0.12, temp) * smoothstep(0.26, -0.04, temp) * awayFromSpawn;
   const forestRaw = smoothstep(0.05, 0.32, moist) * smoothstep(-0.32, -0.05, temp);
-  const meadowRaw = Math.max(0.08, 1 - Math.min(1, alpineRaw * 0.95 + canyonRaw * 0.95 + forestRaw * 0.85));
+  const meadowRaw = Math.max(
+    0.08,
+    1 - Math.min(1, alpineRaw * 0.95 + auroraRaw * 0.95 + canyonRaw * 0.95 + barrenRaw * 0.95 + cherryRaw * 0.9 + forestRaw * 0.85)
+  );
 
-  const landSum = alpineRaw + canyonRaw + forestRaw + meadowRaw;
+  const landSum = alpineRaw + auroraRaw + canyonRaw + barrenRaw + cherryRaw + forestRaw + meadowRaw;
   const inv = landSum > 0 ? land / landSum : 0;
 
   const meadow = meadowRaw * inv;
   const forest = forestRaw * inv;
   const canyon = canyonRaw * inv;
   const alpine = alpineRaw * inv;
+  const aurora = auroraRaw * inv;
+  const barren = barrenRaw * inv;
+  const cherry = cherryRaw * inv;
 
   let dominant: SurfaceBiome = 'meadow';
   let best = meadow;
@@ -132,11 +157,23 @@ function computeSurfaceWeights(ctx: SeedContext, wx: number): SurfaceWeights {
     best = alpine;
     dominant = 'alpine_glacier';
   }
+  if (aurora > best) {
+    best = aurora;
+    dominant = 'aurora';
+  }
+  if (barren > best) {
+    best = barren;
+    dominant = 'barren';
+  }
+  if (cherry > best) {
+    best = cherry;
+    dominant = 'cherry';
+  }
   if (ocean > best) {
     dominant = 'ocean';
   }
 
-  return { meadow, forest, canyon, alpine, ocean, dominant };
+  return { meadow, forest, canyon, alpine, aurora, barren, cherry, ocean, dominant };
 }
 
 function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): number {
@@ -166,6 +203,13 @@ function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): nu
   const alpineSub = ctx.terrainB.ridged(wx * 0.0065, -4.2, 2);
   const hAlpine = -58 - alpineRidge * 165 - alpineSub * 24 + nDetail * 10;
 
+  // Rolling boreal aurora tundra ridges
+  const hAurora = -8 + nBroad * 34 + nDetail * 7;
+
+  // Jagged volcanic-ash & basalt barren wastes
+  const barrenCrag = ctx.terrainA.ridged(wx * 0.004, -9.1, 3);
+  const hBarren = 6 + nBroad * 28 - barrenCrag * 22 + nDetail * 9;
+
   // Crisp deep ocean seabed well below Y_SEA_LEVEL (40)
   const hOcean = 156 + nBroad * 48 + nDetail * 8;
 
@@ -174,12 +218,20 @@ function computeRawSurfaceY(ctx: SeedContext, wx: number, w: SurfaceWeights): nu
     w.forest * hForest +
     w.canyon * hCanyon +
     w.alpine * hAlpine +
+    w.aurora * hAurora +
+    w.barren * hBarren +
+    w.cherry * hMeadow +
     w.ocean * hOcean
   );
 }
 
-function computeSurfaceYFromContext(ctx: SeedContext, wx: number, w: SurfaceWeights): number {
-  const raw = computeRawSurfaceY(ctx, wx, w);
+function computeSurfaceYFromContext(
+  ctx: SeedContext,
+  wx: number,
+  w: SurfaceWeights,
+  terrainScale = 1.0
+): number {
+  const raw = computeRawSurfaceY(ctx, wx, w) * terrainScale;
 
   // Smoothly flatten the Spawn Homestead Glade (wx = -52..+88), completely flat across wx = -26..+72
   if (wx >= -52 && wx <= 88) {
@@ -219,6 +271,9 @@ const BIOME_PREVIEW_COLORS: Readonly<Record<BiomeId, string>> = {
   forest: '#1f4a28',
   canyon_desert: '#a87442',
   alpine_glacier: '#c9dce8',
+  aurora: '#348c86',
+  barren: '#4a4648',
+  cherry: '#e89ab8',
   ocean: '#1c4f8a',
   caverns: '#282b36',
   moss_grotto: '#1f6e52',
@@ -393,8 +448,14 @@ function caveThresholdAt(wy: number, surfY: number): number {
   return 0.92;
 }
 
-function isCaveAirFromCache(lx: number, ly: number, wy: number, surfY: number): boolean {
-  if (wy < surfY + 36 || wy >= Y_DEEP_CORE) return false;
+function isCaveAirFromCache(
+  lx: number,
+  ly: number,
+  wy: number,
+  surfY: number,
+  caveDensity = 1.0
+): boolean {
+  if (caveDensity <= 0.01 || wy < surfY + 36 || wy >= Y_DEEP_CORE) return false;
   const cx = lx + CAVE_PAD;
   let val: number;
   if (ly >= -CAVE_PAD && ly < CHUNK_SIZE + CAVE_PAD) {
@@ -408,7 +469,7 @@ function isCaveAirFromCache(lx: number, ly: number, wy: number, surfY: number): 
     const inner = CAVE_CACHE[(CAVE_STRIDE - 3) * CAVE_STRIDE + cx];
     val = edge + (edge - inner) * 0.5 * (ly - (CHUNK_SIZE + CAVE_PAD - 1));
   }
-  return val > caveThresholdAt(wy, surfY);
+  return val > caveThresholdAt(wy, surfY) - (caveDensity - 1.0) * 0.22;
 }
 
 /** Exact mathematical early-out for 2-octave FBM > threshold (gain = 0.5, lacunarity = 2.0). */
@@ -576,7 +637,8 @@ function stampOakTree(
   trunkW: number,
   woodMat: Mat,
   withVines: boolean,
-  treeHash: number
+  treeHash: number,
+  leafMat: Mat = Mat.LEAVES
 ): void {
   const trunkLeft = tx - (trunkW >> 1);
   const leanDir = (treeHash & 1) === 0 ? 1 : -1;
@@ -625,7 +687,7 @@ function stampOakTree(
         if (d2 > r2) continue;
         // Soft natural dithered silhouette at outer rim
         if (d2 > r2 * 0.78 && (hash2D(tx + ox + dx, topY + oy + dy, treeHash) & 3) === 0) continue;
-        stampCell(cells, x0, y0, tx + ox + dx, topY + oy + dy, Mat.LEAVES, undefined, true);
+        stampCell(cells, x0, y0, tx + ox + dx, topY + oy + dy, leafMat, undefined, true);
       }
     }
   }
@@ -835,6 +897,208 @@ function stampOasisPalm(
     }
     if (adx <= 5) {
       stampCell(cells, x0, y0, topX + dx, topY - 3 + Math.floor((dx * dx) / 12), Mat.LEAVES, undefined, true);
+    }
+  }
+}
+
+function stampSaguaroCactus(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  // Woody root base & 3px ribbed succulent column
+  for (let dy = -1; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const mat = dy <= 1 ? Mat.HARDWOOD : Mat.LEAVES;
+    stampCell(cells, x0, y0, tx - 1, wy, mat);
+    stampCell(cells, x0, y0, tx, wy, dy <= 2 ? Mat.HARDWOOD : Mat.LEAVES);
+    stampCell(cells, x0, y0, tx + 1, wy, mat);
+  }
+  // Rounded cactus crown
+  stampCell(cells, x0, y0, tx, surfY - 1 - height, Mat.LEAVES);
+
+  // 1-2 upward-curving saguaro arms
+  const armCount = (treeHash & 3) === 0 ? 1 : 2;
+  for (let a = 0; a < armCount; a++) {
+    const dir = a === 0 ? ((treeHash & 4) === 0 ? -1 : 1) : ((treeHash & 4) === 0 ? 1 : -1);
+    const armY = surfY - 1 - Math.round(height * (a === 0 ? 0.48 : 0.62));
+    const reach = 4 + ((treeHash >>> (6 + a * 3)) % 3);
+    const armH = 5 + ((treeHash >>> (10 + a * 3)) % 6);
+    for (let dx = 1; dx <= reach; dx++) {
+      stampCell(cells, x0, y0, tx + dir * dx, armY, Mat.LEAVES);
+      stampCell(cells, x0, y0, tx + dir * dx, armY - 1, Mat.LEAVES);
+    }
+    for (let dy = 0; dy < armH; dy++) {
+      stampCell(cells, x0, y0, tx + dir * reach, armY - dy, Mat.LEAVES);
+      stampCell(cells, x0, y0, tx + dir * (reach - 1), armY - dy, Mat.LEAVES);
+    }
+  }
+}
+
+function stampFrostPine(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const w = dy <= 2 ? 3 : 2;
+    const left = tx - (w >> 1);
+    for (let dx = 0; dx < w; dx++) {
+      stampCell(cells, x0, y0, left + dx, wy, Mat.SOFTWOOD);
+    }
+  }
+
+  const tiers = 5;
+  const crownStart = Math.round(height * 0.25);
+  const tierStep = (height - crownStart + 4) / tiers;
+  for (let tier = 0; tier < tiers; tier++) {
+    const tierBase = crownStart + Math.round(tier * tierStep);
+    const tierH = Math.max(5, Math.round(tierStep * 1.45));
+    const maxW = Math.max(3, Math.round((1.05 - (tier / (tiers - 1)) * 0.78) * (height * 0.20)));
+    for (let row = 0; row < tierH; row++) {
+      const halfW = Math.max(1, Math.round(maxW * (1 - row / tierH)));
+      const wy = surfY - tierBase - row;
+      for (let dx = -halfW; dx <= halfW; dx++) {
+        if (Math.abs(dx) === halfW && (hash2D(tx + dx, wy, treeHash) & 3) === 0) continue;
+        const isSnowCap = row >= tierH - 2 && (hash2D(tx + dx, wy, treeHash ^ 0xf057) & 3) !== 0;
+        stampCell(cells, x0, y0, tx + dx, wy, isSnowCap ? Mat.SNOW : Mat.LEAVES, isSnowCap ? -8 : undefined, true);
+      }
+    }
+  }
+  stampCell(cells, x0, y0, tx, surfY - height - 2, Mat.SNOW, -8, true);
+  stampCell(cells, x0, y0, tx, surfY - height - 3, Mat.SNOW, -8, true);
+}
+
+function stampAuroraPine(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const w = dy <= 3 ? 3 : 2;
+    const left = tx - (w >> 1);
+    for (let dx = 0; dx < w; dx++) {
+      stampCell(cells, x0, y0, left + dx, wy, Mat.SOFTWOOD);
+    }
+  }
+
+  const tiers = 6;
+  const crownStart = Math.round(height * 0.22);
+  const tierStep = (height - crownStart + 5) / tiers;
+  for (let tier = 0; tier < tiers; tier++) {
+    const tierBase = crownStart + Math.round(tier * tierStep);
+    const tierH = Math.max(6, Math.round(tierStep * 1.5));
+    const maxW = Math.max(4, Math.round((1.1 - (tier / (tiers - 1)) * 0.8) * (height * 0.22)));
+    for (let row = 0; row < tierH; row++) {
+      const halfW = Math.max(1, Math.round(maxW * (1 - row / tierH)));
+      const wy = surfY - tierBase - row;
+      for (let dx = -halfW; dx <= halfW; dx++) {
+        const h = hash2D(tx + dx, wy, treeHash);
+        if (Math.abs(dx) === halfW && (h & 3) === 0) continue;
+        let mat = Mat.LEAVES;
+        if (row >= tierH - 1 && (h & 3) === 0) {
+          mat = Mat.SNOW;
+        } else if ((h & 31) === 0) {
+          mat = Mat.LUMEN_CRYSTAL;
+        } else if ((h & 15) === 1) {
+          mat = Mat.GLOWING_MOSS;
+        }
+        stampCell(cells, x0, y0, tx + dx, wy, mat, mat === Mat.SNOW ? -6 : undefined, true);
+      }
+    }
+  }
+  stampCell(cells, x0, y0, tx, surfY - height - 2, Mat.LUMEN_CRYSTAL, undefined, true);
+  stampCell(cells, x0, y0, tx, surfY - height - 3, Mat.LUMEN_CRYSTAL, undefined, true);
+}
+
+function stampAuroraWillow(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  const lean = (treeHash & 1) === 0 ? 1 : -1;
+  for (let dy = -2; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const sway = Math.round(Math.sin((dy / Math.max(1, height)) * Math.PI * 0.7) * 3 * lean);
+    const w = dy <= 3 ? 4 : 3;
+    for (let dx = -1; dx < w - 1; dx++) {
+      stampCell(cells, x0, y0, tx + dx + sway, wy, Mat.SOFTWOOD);
+    }
+  }
+  stampTreeRoots(cells, x0, y0, tx, surfY, 3, Mat.SOFTWOOD, treeHash);
+
+  const topX = tx + 2 * lean;
+  const topY = surfY - height;
+  const canopyR = 12;
+  for (let dy = -7; dy <= 5; dy++) {
+    for (let dx = -canopyR; dx <= canopyR; dx++) {
+      const d2 = (dx * dx) / (canopyR * canopyR) + (dy * dy) / 54;
+      if (d2 > 1) continue;
+      const h = hash2D(topX + dx, topY + dy, treeHash);
+      if (d2 > 0.78 && (h & 3) === 0) continue;
+      const mat = (h & 15) === 0 ? Mat.LUMEN_CRYSTAL : (h & 7) === 1 ? Mat.GLOWING_MOSS : Mat.LEAVES;
+      stampCell(cells, x0, y0, topX + dx, topY + dy, mat, undefined, true);
+    }
+  }
+  // Luminous drooping frost-willow curtains
+  for (let dx = -canopyR + 1; dx <= canopyR - 1; dx += 2) {
+    const vh = hashInt(topX + dx, treeHash ^ 0x811a);
+    const len = 7 + (vh % 10);
+    for (let k = 1; k <= len; k++) {
+      const mat = k === len && (vh & 3) === 0 ? Mat.LUMEN_CRYSTAL : (k & 1) === 0 ? Mat.GLOWING_MOSS : Mat.LEAVES;
+      stampCell(cells, x0, y0, topX + dx, topY + 4 + k, mat, undefined, true);
+    }
+  }
+}
+
+function stampDeadSnag(
+  cells: Uint32Array,
+  x0: number,
+  y0: number,
+  tx: number,
+  surfY: number,
+  height: number,
+  treeHash: number
+): void {
+  const lean = (treeHash & 1) === 0 ? 1 : -1;
+  let topX = tx;
+  for (let dy = -1; dy < height; dy++) {
+    const wy = surfY - 1 - dy;
+    const bend = dy > 4 ? Math.round(Math.sin((dy / height) * Math.PI * 0.85) * 3 * lean) : 0;
+    topX = tx + bend;
+    const w = dy <= 2 ? 3 : dy > height * 0.7 ? 1 : 2;
+    for (let dx = 0; dx < w; dx++) {
+      stampCell(cells, x0, y0, topX + dx - (w >> 1), wy, Mat.HARDWOOD);
+    }
+  }
+  // 1-2 crooked leafless limbs
+  const branchCount = 1 + ((treeHash >>> 3) & 1);
+  for (let b = 0; b < branchCount; b++) {
+    const bDir = b === 0 ? lean : -lean;
+    const startY = surfY - 1 - Math.round(height * (0.48 + b * 0.22));
+    const len = 4 + ((treeHash >>> (6 + b * 3)) % 5);
+    for (let k = 1; k <= len; k++) {
+      const bx = topX + bDir * k;
+      const by = startY - Math.round(k * 0.65);
+      stampCell(cells, x0, y0, bx, by, Mat.HARDWOOD);
     }
   }
 }
@@ -1211,7 +1475,1034 @@ function computeGlacierBasinTops(
   return tops;
 }
 
-export function generateChunk(seed: number, cx: number, cy: number): Uint32Array {
+export const STRUCTURE_NAMES = [
+  'Ruined Watchtower',
+  'Lumen Shrine',
+  'Sandstone Arch',
+  'Timber Outpost',
+  'Guard Tower',
+  'Stone Castle',
+  'Big Striped Tent',
+  'Wooden Gallows',
+  'Grand Citadel',
+] as const;
+
+function stampFixedStructures(
+  cells: Uint32Array,
+  seed: number,
+  ctx: SeedContext,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  terrainScale: number
+): void {
+  const SLOT_W = 520;
+  const firstSlot = Math.floor((x0 - 140) / SLOT_W);
+  const lastSlot = Math.floor((x1 + 140) / SLOT_W);
+
+  const put = (wx: number, wy: number, mat: Mat, temp = 20): void => {
+    if (wx < x0 || wx > x1 || wy < y0 || wy > y1) return;
+    const lx = wx - x0;
+    const ly = wy - y0;
+    cells[(ly << 7) + lx] = packCell(mat, temp, hashVariant(wx, wy));
+  };
+
+  const getColSy = (px: number): number => {
+    const colW = computeSurfaceWeights(ctx, px);
+    return computeSurfaceYFromContext(ctx, px, colW, terrainScale);
+  };
+
+  for (let slot = firstSlot; slot <= lastSlot; slot++) {
+    const h = hashInt(slot, seed ^ 0x57a0);
+    if ((h & 0xff) > 96) continue; // ~37% of slots have a landmark structure
+
+    const cx = slot * SLOT_W + 80 + ((h >>> 8) % (SLOT_W - 160));
+    if (cx >= -100 && cx <= 130) continue; // keep spawn glade clear
+
+    const w = computeSurfaceWeights(ctx, cx);
+    if (w.ocean > 0.45 || w.alpine > 0.35) continue; // skip deep ocean & alpine glacier tarns
+    const sy = computeSurfaceYFromContext(ctx, cx, w, terrainScale);
+    if (y0 > sy + 40 || y1 < sy - 150) continue;
+
+    const kind = (h >>> 16) % 9;
+    stampStructureAt(kind, cx, sy, seed, put, getColSy);
+  }
+}
+
+export function stampStructureAt(
+  kind: number,
+  cx: number,
+  sy: number,
+  seed: number,
+  put: (wx: number, wy: number, mat: Mat, temp?: number) => void,
+  getColSy?: (wx: number) => number
+): void {
+
+  const rect = (rx: number, ry: number, rw: number, rh: number, mat: Mat, temp = 20): void => {
+    for (let dy = 0; dy < rh; dy++) {
+      for (let dx = 0; dx < rw; dx++) {
+        put(rx + dx, ry + dy, mat, temp);
+      }
+    }
+  };
+
+  const brickRect = (
+    rx: number,
+    ry: number,
+    rw: number,
+    rh: number,
+    mainMat: Mat,
+    altMat: Mat,
+    bw = 5,
+    bh = 3
+  ): void => {
+    for (let dy = 0; dy < rh; dy++) {
+      const rowIdx = Math.floor(dy / bh);
+      const isHSeam = dy % bh === bh - 1;
+      const offset = (rowIdx & 1) * (bw >> 1);
+      for (let dx = 0; dx < rw; dx++) {
+        const isVSeam = (dx + offset) % bw === bw - 1;
+        put(rx + dx, ry + dy, isHSeam || isVSeam ? altMat : mainMat);
+      }
+    }
+  };
+
+  const anchorFoundation = (leftX: number, rightX: number, baseY: number, pillarMat: Mat, trimMat: Mat): void => {
+    // Solid 2-thick plinth across base
+    brickRect(leftX, baseY, rightX - leftX + 1, 2, pillarMat, trimMat, 4, 2);
+    // Drop sturdy 2-wide pillars with flared capitals at edges and every 8 cells
+    const span = rightX - leftX;
+    const step = span > 24 ? 8 : Math.max(6, Math.floor(span / 2));
+    for (let px = leftX + 1; px <= rightX - 1; px += step) {
+      const colSy = getColSy ? getColSy(px) : baseY + 6;
+      const endY = Math.min(colSy + 4, baseY + 26);
+      if (endY > baseY + 2) {
+        // Flared capital under the plinth
+        put(px - 1, baseY + 2, trimMat);
+        put(px + 2, baseY + 2, trimMat);
+        for (let wy = baseY + 2; wy <= endY; wy++) {
+          put(px, wy, pillarMat);
+          put(px + 1, wy, (wy & 1) === 0 ? trimMat : pillarMat);
+        }
+      }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Pixel-art sprite pen — ports the 64x56 atlas sprites (1 sprite pixel = 1 cell)
+  // with the same brick/plank/fire/brazier/torch/ladder modules as the atlas.
+  // ---------------------------------------------------------------------------
+  const STONE_MID = Mat.GRANITE;
+  const STONE_LIGHT = Mat.GRANITE;
+  const STONE_HI = Mat.GRANITE;
+  const STONE_SHADOW = Mat.BASALT;
+  const STONE_DARK = Mat.BASALT;
+  const MORTAR = Mat.BASALT;
+  const VOID_WALL = Mat.BASALT;
+  const WOOD_DARK = Mat.HARDWOOD;
+  const WOOD_SHADOW = Mat.HARDWOOD;
+  const WOOD_MID = Mat.HARDWOOD;
+  const WOOD_LIGHT = Mat.SOFTWOOD;
+  const SOFT_DARK = Mat.HARDWOOD;
+  const SOFT_MID = Mat.SOFTWOOD;
+  const SOFT_LIGHT = Mat.SOFTWOOD;
+  const SOFT_HI = Mat.SANDSTONE;
+  const SAND_DARK = Mat.COPPER;
+  const SAND_SHADOW = Mat.COPPER;
+  const SAND_MID = Mat.SANDSTONE;
+  const SAND_LIGHT = Mat.SANDSTONE;
+  const SAND_HI = Mat.SANDSTONE;
+  const GOLD_DARK = Mat.COPPER;
+  const GOLD_MID = Mat.GOLD;
+  const GOLD_LIGHT = Mat.GOLD;
+  const GOLD_HI = Mat.GOLD;
+  const MOSS_DARK = Mat.VINE;
+  const MOSS_MID = Mat.LEAVES;
+  const MOSS_LIGHT = Mat.LEAVES;
+  const MOSS_HI = Mat.GLOWING_MOSS;
+  const CYAN_DARK = Mat.QUARTZ;
+  const CYAN_MID = Mat.QUARTZ;
+  const CYAN_LIGHT = Mat.LUMEN_CRYSTAL;
+  const CYAN_HI = Mat.LUMEN_CRYSTAL;
+  const RED_DARK = Mat.TENT_CLOTH;
+  const RED_MID = Mat.TENT_CLOTH;
+  const RED_LIGHT = Mat.TENT_CLOTH;
+  const CREAM_SHADOW = Mat.SOFTWOOD;
+  const CREAM_MID = Mat.SANDSTONE;
+  const CREAM_LIGHT = Mat.SANDSTONE;
+  const IRON_DARK = Mat.IRON;
+  const IRON_MID = Mat.IRON;
+  const IRON_LIGHT = Mat.IRON;
+  const ROPE_DARK = Mat.HARDWOOD;
+  const ROPE_MID = Mat.SOFTWOOD;
+  const ROPE_LIGHT = Mat.SOFTWOOD;
+
+  const FIRE_TEMP = 560;
+  const EMBER_TEMP = 430;
+  const CRYSTAL_TEMP = 30;
+
+  const penTemp = (mat: Mat, temp?: number): number => {
+    if (temp !== undefined) return temp;
+    if (mat === Mat.FIRE) return FIRE_TEMP;
+    if (mat === Mat.EMBER) return EMBER_TEMP;
+    if (mat === Mat.LUMEN_CRYSTAL) return CRYSTAL_TEMP;
+    return 20;
+  };
+
+  const makePen = (offX: number, offY: number) => {
+    const px = (sx: number, sy: number, mat: Mat, temp?: number): void => {
+      put(offX + sx, offY + sy, mat, penTemp(mat, temp));
+    };
+    const prect = (sx: number, sy: number, w: number, h: number, mat: Mat, temp?: number): void => {
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          px(sx + dx, sy + dy, mat, temp);
+        }
+      }
+    };
+    const hline = (sx: number, sy: number, len: number, mat: Mat, temp?: number): void => {
+      prect(sx, sy, len, 1, mat, temp);
+    };
+    const vline = (sx: number, sy: number, len: number, mat: Mat, temp?: number): void => {
+      prect(sx, sy, 1, len, mat, temp);
+    };
+    const line = (ax: number, ay: number, bx: number, by: number, mat: Mat): void => {
+      let cx = Math.floor(ax);
+      let cy = Math.floor(ay);
+      const ex = Math.floor(bx);
+      const ey = Math.floor(by);
+      const dx = Math.abs(ex - cx);
+      const sx = cx < ex ? 1 : -1;
+      const dy = -Math.abs(ey - cy);
+      const sy = cy < ey ? 1 : -1;
+      let err = dx + dy;
+      for (;;) {
+        px(cx, cy, mat);
+        if (cx === ex && cy === ey) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) {
+          err += dy;
+          cx += sx;
+        }
+        if (e2 <= dx) {
+          err += dx;
+          cy += sy;
+        }
+      }
+    };
+    const brickRect = (
+      bx: number,
+      by: number,
+      w: number,
+      h: number,
+      base: Mat,
+      hi: Mat,
+      sh: Mat,
+      mortar: Mat,
+      bw = 5,
+      bh = 3
+    ): void => {
+      prect(bx, by, w, h, base);
+      for (let row = 0; row < h; row++) {
+        const gy = by + row;
+        const isHSeam = row % bh === bh - 1;
+        const rowIdx = Math.floor(row / bh);
+        const offset = (rowIdx % 2) * Math.floor(bw / 2);
+        for (let col = 0; col < w; col++) {
+          const gx = bx + col;
+          const isVSeam = (col + offset) % bw === bw - 1;
+          if (isHSeam || isVSeam) {
+            px(gx, gy, mortar);
+          } else if (row % bh === 0 && (col + offset) % bw === 0) {
+            px(gx, gy, hi);
+          } else if ((gx * 7 + gy * 13) % 11 === 0) {
+            px(gx, gy, sh);
+          } else if ((gx * 5 + gy * 17) % 19 === 0) {
+            px(gx, gy, hi);
+          }
+        }
+      }
+    };
+    const plankRect = (
+      bx: number,
+      by: number,
+      w: number,
+      h: number,
+      base: Mat,
+      hi: Mat,
+      sh: Mat,
+      seam: Mat,
+      ph = 3
+    ): void => {
+      prect(bx, by, w, h, base);
+      for (let row = 0; row < h; row++) {
+        const gy = by + row;
+        if (row % ph === ph - 1) {
+          hline(bx, gy, w, seam);
+        } else if (row % ph === 0) {
+          for (let col = 0; col < w; col += 2) {
+            if ((col + row) % 4 === 0) px(bx + col, gy, hi);
+          }
+        } else {
+          for (let col = 0; col < w; col += 3) {
+            if ((col * 3 + row) % 5 === 0) px(bx + col, gy, sh);
+          }
+        }
+      }
+    };
+    const fire = (fcx: number, by: number, big = false): void => {
+      const w = big ? 7 : 5;
+      const half = Math.floor(w / 2);
+      // Base ember bed (non-burning Torchlight so structures never catch fire)
+      hline(fcx - half, by, w, Mat.EMBER);
+      hline(fcx - half + 1, by - 1, w - 2, Mat.TORCH);
+      hline(fcx - half + 1, by, w - 2, Mat.TORCH);
+      // Core flame
+      prect(fcx - 1, by - 2, 3, 2, Mat.TORCH);
+      px(fcx, by - 1, Mat.EMBER);
+      // Flame tip
+      px(fcx, by - 3, Mat.TORCH);
+      if (big) {
+        px(fcx - 1, by - 4, Mat.EMBER);
+        px(fcx + 1, by - 3, Mat.TORCH);
+        px(fcx, by - 4, Mat.TORCH);
+      }
+      // Floating pixel sparks
+      px(fcx - 2, by - 5, Mat.TORCH);
+      px(fcx + 2, by - 4, Mat.TORCH);
+    };
+    const brazier = (bcx: number, by: number): void => {
+      px(bcx - 2, by, IRON_DARK);
+      px(bcx + 2, by, IRON_DARK);
+      px(bcx - 2, by - 1, IRON_MID);
+      px(bcx + 2, by - 1, IRON_MID);
+      hline(bcx - 3, by - 2, 7, IRON_DARK);
+      hline(bcx - 4, by - 3, 9, IRON_MID);
+      hline(bcx - 3, by - 3, 7, IRON_LIGHT);
+      fire(bcx, by - 4, false);
+    };
+    const torch = (tx: number, ty: number): void => {
+      vline(tx, ty, 4, WOOD_SHADOW);
+      px(tx, ty, IRON_MID);
+      px(tx, ty - 1, Mat.TORCH);
+      px(tx, ty - 2, Mat.TORCH);
+      px(tx - 1, ty - 3, Mat.TORCH);
+    };
+    const ladder = (lx: number, ly: number, h: number): void => {
+      vline(lx, ly, h, WOOD_SHADOW);
+      vline(lx + 4, ly, h, WOOD_SHADOW);
+      vline(lx + 1, ly, h, WOOD_LIGHT);
+      vline(lx + 5, ly, h, WOOD_LIGHT);
+      for (let ry = ly + 2; ry < ly + h - 1; ry += 3) {
+        hline(lx + 1, ry, 4, WOOD_MID);
+        hline(lx + 1, ry - 1, 4, WOOD_LIGHT);
+      }
+    };
+    return { px, rect: prect, hline, vline, line, brickRect, plankRect, fire, brazier, torch, ladder };
+  };
+
+    // Clear a 65 x 52 above-ground envelope before stamping the sprite (1 px = 1 cell).
+    rect(cx - 32, sy - 52, 65, 52, Mat.AIR);
+
+    if (kind === 0) {
+      // 0: Ruined Stone Watchtower (atlas 64x56 sprite, local origin x0=17, y0=6, base y=51)
+      anchorFoundation(cx - 17, cx + 16, sy, Mat.GRANITE, Mat.BASALT);
+      const p = makePen(cx - 32, sy - 51);
+      const xo = 17;
+      const yo = 6;
+
+      // Dark recessed interior wall
+      p.brickRect(xo + 5, yo + 7, 20, 38, VOID_WALL, STONE_MID, STONE_SHADOW, STONE_DARK, 5, 3);
+
+      // Left & right weathered granite walls
+      p.brickRect(xo, yo + 5, 7, 40, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 4, 3);
+      p.brickRect(xo + 23, yo + 5, 7, 40, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 4, 3);
+
+      // Cutaway jagged stone edges
+      p.rect(xo + 5, yo + 16, 4, 14, Mat.AIR);
+      p.rect(xo + 21, yo + 10, 4, 12, Mat.AIR);
+      p.rect(xo + 7, yo + 34, 6, 11, Mat.AIR);
+      p.rect(xo + 19, yo + 36, 5, 9, Mat.AIR);
+
+      // Crumbled battlements at top
+      p.brickRect(xo - 1, yo, 6, 6, STONE_MID, STONE_HI, STONE_SHADOW, MORTAR, 4, 3);
+      p.brickRect(xo + 8, yo + 1, 5, 5, STONE_MID, STONE_HI, STONE_SHADOW, MORTAR, 4, 3);
+      p.brickRect(xo + 16, yo + 2, 4, 4, STONE_SHADOW, STONE_MID, STONE_DARK, MORTAR, 4, 3);
+      p.brickRect(xo + 24, yo, 7, 6, STONE_MID, STONE_HI, STONE_SHADOW, MORTAR, 4, 3);
+      p.hline(xo - 1, yo, 6, STONE_HI);
+      p.hline(xo + 8, yo + 1, 5, STONE_HI);
+      p.hline(xo + 24, yo, 7, STONE_HI);
+
+      // Upper wooden floor platform
+      p.rect(xo + 6, yo + 16, 18, 2, WOOD_MID);
+      p.hline(xo + 6, yo + 16, 18, WOOD_LIGHT);
+      p.hline(xo + 6, yo + 18, 18, WOOD_DARK);
+
+      // Lower wooden floor platform (cutaway gap on left for ladder)
+      p.rect(xo + 13, yo + 29, 11, 2, WOOD_MID);
+      p.hline(xo + 13, yo + 29, 11, WOOD_LIGHT);
+      p.hline(xo + 13, yo + 31, 11, WOOD_DARK);
+
+      // Wooden ladder connecting lower & upper platforms
+      p.ladder(xo + 8, yo + 18, 22);
+
+      // Glowing orange fire brazier on upper floor
+      p.brazier(xo + 18, yo + 15);
+
+      // Base stone foundation & rubble piles
+      p.brickRect(xo - 2, yo + 42, 34, 4, STONE_SHADOW, STONE_MID, STONE_DARK, MORTAR, 5, 3);
+      p.rect(xo - 5, yo + 44, 4, 2, STONE_MID);
+      p.px(xo - 4, yo + 43, STONE_LIGHT);
+      p.rect(xo + 31, yo + 43, 4, 3, STONE_MID);
+      p.px(xo + 32, yo + 42, STONE_LIGHT);
+      p.rect(xo + 35, yo + 45, 2, 1, STONE_SHADOW);
+    } else if (kind === 1) {
+      // 1: Ancient Lumen Shrine (atlas 64x56 sprite, center cx=32, baseY=51)
+      anchorFoundation(cx - 19, cx + 19, sy, Mat.GRANITE, Mat.BASALT);
+      const p = makePen(cx - 32, sy - 51);
+      const scx = 32;
+      const baseY = 51;
+
+      // Stepped stone base
+      p.brickRect(scx - 20, baseY - 3, 40, 4, STONE_SHADOW, STONE_MID, STONE_DARK, MORTAR, 5, 3);
+      p.brickRect(scx - 16, baseY - 6, 32, 3, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 5, 3);
+      p.hline(scx - 16, baseY - 6, 32, STONE_LIGHT);
+
+      // Twin symmetrical dark granite pillars
+      for (const side of [-1, 1]) {
+        const px0 = side === -1 ? scx - 15 : scx + 10;
+        p.rect(px0 - 1, baseY - 9, 7, 3, STONE_MID);
+        p.hline(px0 - 1, baseY - 9, 7, STONE_LIGHT);
+        p.rect(px0 - 1, baseY - 31, 7, 3, STONE_MID);
+        p.hline(px0 - 1, baseY - 31, 7, STONE_HI);
+
+        p.rect(px0, baseY - 28, 5, 19, STONE_SHADOW);
+        p.vline(px0 + 1, baseY - 28, 19, STONE_MID);
+        p.vline(px0 + 2, baseY - 28, 19, STONE_LIGHT);
+        p.vline(px0 + 4, baseY - 28, 19, STONE_DARK);
+      }
+
+      // Flat stone roof lintel
+      p.brickRect(scx - 18, baseY - 36, 36, 5, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 6, 3);
+      p.hline(scx - 18, baseY - 36, 36, STONE_HI);
+      p.hline(scx - 17, baseY - 31, 34, STONE_DARK);
+
+      // Green moss patches on the roof
+      const mossTop: ReadonlyArray<readonly [number, number, number]> = [
+        [scx - 17, baseY - 37, 8],
+        [scx - 6, baseY - 38, 10],
+        [scx + 7, baseY - 37, 10],
+      ];
+      for (const [mx, my, mw] of mossTop) {
+        p.rect(mx, my, mw, 2, MOSS_MID);
+        p.hline(mx + 1, my, mw - 2, MOSS_LIGHT);
+        p.px(mx + 2, my, MOSS_HI);
+      }
+      // Hanging vines
+      p.vline(scx - 12, baseY - 35, 7, MOSS_MID);
+      p.px(scx - 12, baseY - 29, MOSS_LIGHT);
+      p.vline(scx - 7, baseY - 35, 5, MOSS_DARK);
+      p.px(scx - 7, baseY - 31, MOSS_MID);
+      p.vline(scx + 8, baseY - 35, 8, MOSS_MID);
+      p.px(scx + 8, baseY - 28, MOSS_LIGHT);
+      p.vline(scx + 13, baseY - 35, 6, MOSS_DARK);
+      // Moss on base corners
+      p.rect(scx - 19, baseY - 4, 5, 2, MOSS_MID);
+      p.px(scx - 18, baseY - 4, MOSS_LIGHT);
+      p.rect(scx + 14, baseY - 4, 5, 2, MOSS_MID);
+      p.px(scx + 15, baseY - 4, MOSS_LIGHT);
+
+      // Center stone pedestal / altar
+      p.rect(scx - 4, baseY - 8, 8, 2, STONE_MID);
+      p.rect(scx - 3, baseY - 12, 6, 4, STONE_SHADOW);
+      p.rect(scx - 4, baseY - 13, 8, 1, STONE_HI);
+
+      // Floating glowing cyan-blue faceted crystal
+      const cy = baseY - 22;
+      // Subtle pixel glow aura dots
+      p.px(scx - 5, cy, CYAN_DARK);
+      p.px(scx + 5, cy, CYAN_DARK);
+      p.px(scx, cy - 7, CYAN_DARK);
+      p.px(scx, cy + 7, CYAN_DARK);
+      // Crystal silhouette
+      p.px(scx, cy - 5, CYAN_LIGHT);
+      p.hline(scx - 1, cy - 4, 3, CYAN_LIGHT);
+      p.hline(scx - 2, cy - 3, 5, CYAN_MID);
+      p.rect(scx - 3, cy - 2, 7, 5, CYAN_MID);
+      p.hline(scx - 2, cy + 3, 5, CYAN_DARK);
+      p.hline(scx - 1, cy + 4, 3, CYAN_DARK);
+      p.px(scx, cy + 5, CYAN_DARK);
+      // Crystal bright facets
+      p.rect(scx - 1, cy - 2, 2, 4, CYAN_LIGHT);
+      p.vline(scx - 1, cy - 2, 3, CYAN_HI);
+      p.px(scx, cy - 3, CYAN_HI);
+      p.vline(scx + 2, cy - 1, 3, CYAN_DARK);
+    } else if (kind === 2) {
+      // 2: Desert Sandstone Arch (atlas 64x56 sprite, center cx=32, baseY=51)
+      anchorFoundation(cx - 21, cx + 20, sy, Mat.SANDSTONE, Mat.GOLD);
+      const p = makePen(cx - 32, sy - 51);
+      const scx = 32;
+      const baseY = 51;
+
+      // Stepped sandstone base
+      p.brickRect(scx - 21, baseY - 4, 42, 5, SAND_MID, SAND_LIGHT, SAND_SHADOW, SAND_DARK, 6, 3);
+      p.hline(scx - 21, baseY - 4, 42, SAND_HI);
+
+      // Twin sandstone pillars
+      for (const side of [-1, 1]) {
+        const px0 = side === -1 ? scx - 17 : scx + 10;
+        p.rect(px0 - 1, baseY - 7, 9, 3, SAND_MID);
+        p.hline(px0 - 1, baseY - 7, 9, SAND_HI);
+        p.brickRect(px0, baseY - 29, 7, 22, SAND_MID, SAND_LIGHT, SAND_SHADOW, SAND_DARK, 4, 3);
+        p.rect(px0 - 1, baseY - 32, 9, 3, SAND_LIGHT);
+        p.hline(px0 - 1, baseY - 32, 9, SAND_HI);
+      }
+
+      // Stepped sandstone arch / lintel
+      p.brickRect(scx - 19, baseY - 36, 38, 4, SAND_MID, SAND_LIGHT, SAND_SHADOW, SAND_DARK, 6, 3);
+      p.brickRect(scx - 13, baseY - 40, 26, 4, SAND_MID, SAND_LIGHT, SAND_SHADOW, SAND_DARK, 5, 3);
+
+      // Inner arch corner corbels
+      p.rect(scx - 10, baseY - 32, 3, 3, SAND_SHADOW);
+      p.rect(scx + 7, baseY - 32, 3, 3, SAND_SHADOW);
+
+      // Bright gold trim blocks along the top & stepped shoulders
+      p.rect(scx - 13, baseY - 42, 26, 2, GOLD_MID);
+      p.hline(scx - 13, baseY - 42, 26, GOLD_LIGHT);
+      p.hline(scx - 10, baseY - 42, 8, GOLD_HI);
+      p.rect(scx - 19, baseY - 38, 6, 2, GOLD_MID);
+      p.hline(scx - 19, baseY - 38, 6, GOLD_LIGHT);
+      p.rect(scx + 13, baseY - 38, 6, 2, GOLD_MID);
+      p.hline(scx + 13, baseY - 38, 6, GOLD_LIGHT);
+
+      // Gold trim along inner arch underside
+      p.hline(scx - 10, baseY - 33, 20, GOLD_MID);
+      p.hline(scx - 9, baseY - 33, 18, GOLD_LIGHT);
+
+      // Small glowing ember brazier centered at the base
+      p.brazier(scx, baseY - 5);
+    } else if (kind === 3) {
+      // 3: Abandoned Timber Outpost (atlas 64x56 sprite, local origin x0=11, baseY=51)
+      anchorFoundation(cx - 21, cx + 20, sy, Mat.GRANITE, Mat.BASALT);
+      const p = makePen(cx - 32, sy - 51);
+      const xo = 11;
+      const baseY = 51;
+
+      // Gray cobblestone foundation
+      p.brickRect(xo, baseY - 5, 42, 6, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 5, 3);
+      p.hline(xo, baseY - 5, 42, STONE_HI);
+
+      // Left enclosed dark hardwood cabin wall
+      p.plankRect(xo + 2, baseY - 24, 20, 19, WOOD_MID, WOOD_LIGHT, WOOD_SHADOW, WOOD_DARK, 3);
+
+      // Open dark doorway on the left
+      p.rect(xo + 6, baseY - 19, 8, 14, Mat.AIR);
+      p.vline(xo + 5, baseY - 20, 15, WOOD_DARK);
+      p.vline(xo + 14, baseY - 20, 15, WOOD_DARK);
+      p.hline(xo + 5, baseY - 20, 10, WOOD_LIGHT);
+
+      // Right open shelter interior (recessed back plank wall + window)
+      p.plankRect(xo + 22, baseY - 24, 17, 19, WOOD_SHADOW, WOOD_MID, WOOD_DARK, WOOD_DARK, 3);
+      p.rect(xo + 25, baseY - 20, 7, 6, Mat.AIR);
+      p.hline(xo + 25, baseY - 20, 7, WOOD_DARK);
+      p.hline(xo + 25, baseY - 14, 7, WOOD_MID);
+
+      // Support wooden posts
+      p.rect(xo + 21, baseY - 24, 2, 19, WOOD_LIGHT);
+      p.rect(xo + 38, baseY - 24, 2, 19, WOOD_LIGHT);
+      p.vline(xo + 22, baseY - 24, 19, WOOD_DARK);
+      p.vline(xo + 39, baseY - 24, 19, WOOD_DARK);
+
+      // Pitched light-brown softwood shingled roof
+      for (let i = 0; i < 12; i++) {
+        const ry = baseY - 35 + i;
+        const lx = xo + 11 - i;
+        const rw = 24 + i * 2;
+        p.hline(lx, ry, rw, (i % 2 === 0) ? SOFT_MID : SOFT_LIGHT);
+        for (let sx = lx + (i % 3); sx < lx + rw - 1; sx += 3) {
+          p.px(sx, ry, SOFT_DARK);
+        }
+        p.px(lx, ry, SOFT_HI);
+        p.px(lx + rw - 1, ry, SOFT_DARK);
+      }
+      // Roof ridge cap
+      p.hline(xo + 11, baseY - 36, 24, SOFT_HI);
+
+      // Small flickering campfire inside on the right
+      const fcx = xo + 31;
+      p.hline(fcx - 3, baseY - 6, 7, STONE_SHADOW);
+      p.px(fcx - 2, baseY - 6, STONE_LIGHT);
+      p.px(fcx + 2, baseY - 6, STONE_LIGHT);
+      p.hline(fcx - 2, baseY - 7, 5, WOOD_DARK);
+      p.fire(fcx, baseY - 8, false);
+    } else if (kind === 4) {
+      // 4: Medieval Guard Tower (atlas 64x56 sprite, local origin x0=18, baseY=52)
+      anchorFoundation(cx - 14, cx + 14, sy, Mat.GRANITE, Mat.BASALT);
+      const p = makePen(cx - 32, sy - 52);
+      const xo = 18;
+      const baseY = 52;
+
+      // Flagpole & fluttering red pennant at top
+      p.vline(xo + 13, 3, 12, WOOD_LIGHT);
+      p.px(xo + 13, 2, GOLD_LIGHT);
+      p.rect(xo + 14, 4, 6, 3, RED_MID);
+      p.hline(xo + 14, 4, 6, RED_LIGHT);
+      p.rect(xo + 20, 4, 4, 2, RED_MID);
+      p.px(xo + 24, 5, RED_DARK);
+
+      // Right cutaway interior
+      p.brickRect(xo + 14, 15, 11, 36, VOID_WALL, STONE_MID, STONE_SHADOW, STONE_DARK, 4, 3);
+
+      // Left solid stone tower wall
+      p.brickRect(xo + 2, 14, 12, 37, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 4, 3);
+      // Right outer pillar wall
+      p.brickRect(xo + 24, 14, 4, 37, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 4, 3);
+
+      // Intact battlements at top
+      p.brickRect(xo, 10, 29, 5, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 4, 3);
+      // Merlon notches
+      p.rect(xo + 5, 10, 4, 2, Mat.AIR);
+      p.rect(xo + 13, 10, 4, 2, Mat.AIR);
+      p.rect(xo + 21, 10, 4, 2, Mat.AIR);
+      p.hline(xo, 10, 5, STONE_HI);
+      p.hline(xo + 9, 10, 4, STONE_HI);
+      p.hline(xo + 17, 10, 4, STONE_HI);
+      p.hline(xo + 25, 10, 4, STONE_HI);
+
+      // Arrow-slit windows on left wall
+      for (const wy of [20, 31]) {
+        p.rect(xo + 6, wy, 3, 5, Mat.AIR);
+        p.hline(xo + 6, wy - 1, 3, STONE_DARK);
+        p.hline(xo + 6, wy + 5, 3, STONE_HI);
+      }
+
+      // Arched wooden door at bottom-left
+      p.rect(xo + 5, baseY - 10, 6, 9, WOOD_MID);
+      p.hline(xo + 6, baseY - 11, 4, WOOD_MID);
+      p.vline(xo + 7, baseY - 10, 9, WOOD_DARK);
+      p.vline(xo + 9, baseY - 10, 9, WOOD_DARK);
+      p.px(xo + 9, baseY - 6, IRON_LIGHT); // handle
+
+      // Cutaway wooden floors & ladders
+      p.rect(xo + 14, 26, 10, 2, WOOD_LIGHT);
+      p.hline(xo + 14, 28, 10, WOOD_DARK);
+      p.rect(xo + 14, 39, 10, 2, WOOD_LIGHT);
+      p.hline(xo + 14, 41, 10, WOOD_DARK);
+
+      p.ladder(xo + 18, 28, 11);
+      p.ladder(xo + 18, 41, 10);
+
+      // Glowing fire brazier on upper cutaway floor
+      p.brazier(xo + 19, 25);
+
+      // Base stone plinth
+      p.hline(xo + 1, baseY - 1, 28, STONE_SHADOW);
+      p.hline(xo + 1, baseY, 28, STONE_DARK);
+    } else if (kind === 5) {
+      // 5: Stone Castle (atlas 64x56 sprite, center cx=32, baseY=51)
+      anchorFoundation(cx - 27, cx + 27, sy, Mat.GRANITE, Mat.BASALT);
+      const p = makePen(cx - 32, sy - 51);
+      const scx = 32;
+      const baseY = 51;
+
+      // Taller central keep
+      p.brickRect(scx - 10, 12, 20, 22, STONE_SHADOW, STONE_MID, STONE_DARK, MORTAR, 5, 3);
+      // Keep battlements
+      p.rect(scx - 11, 9, 22, 4, STONE_MID);
+      p.rect(scx - 7, 9, 3, 2, Mat.AIR);
+      p.rect(scx - 1, 9, 3, 2, Mat.AIR);
+      p.rect(scx + 5, 9, 3, 2, Mat.AIR);
+      // Keep windows
+      p.rect(scx - 5, 16, 2, 4, Mat.AIR);
+      p.rect(scx + 3, 16, 2, 4, Mat.AIR);
+
+      // Outer side battlement walls
+      p.brickRect(scx - 28, 28, 56, 23, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 5, 3);
+      p.rect(scx - 28, 25, 8, 3, STONE_MID);
+      p.rect(scx - 25, 25, 2, 2, Mat.AIR);
+      p.rect(scx + 20, 25, 8, 3, STONE_MID);
+      p.rect(scx + 23, 25, 2, 2, Mat.AIR);
+
+      // Twin flanking towers
+      for (const side of [-1, 1]) {
+        const tx = side === -1 ? scx - 21 : scx + 10;
+        p.brickRect(tx, 18, 11, 33, STONE_MID, STONE_LIGHT, STONE_SHADOW, MORTAR, 4, 3);
+        // Tower battlements
+        p.rect(tx - 1, 15, 13, 4, STONE_LIGHT);
+        p.rect(tx + 2, 15, 2, 2, Mat.AIR);
+        p.rect(tx + 7, 15, 2, 2, Mat.AIR);
+        // Red-and-gold hanging banner
+        const bx = tx + 3;
+        p.hline(bx - 1, 22, 7, GOLD_LIGHT);
+        p.rect(bx, 23, 5, 8, RED_MID);
+        p.vline(bx, 23, 8, GOLD_MID);
+        p.vline(bx + 4, 23, 8, GOLD_MID);
+        p.rect(bx + 1, 23, 3, 7, RED_LIGHT);
+        // Swallowtail notch
+        p.px(bx + 2, 30, STONE_MID);
+        // Arrow slit
+        p.rect(tx + 5, 35, 1, 4, Mat.AIR);
+      }
+
+      // Central gatehouse parapet
+      p.brickRect(scx - 10, 25, 20, 26, STONE_MID, STONE_HI, STONE_SHADOW, MORTAR, 5, 3);
+      p.hline(scx - 10, 25, 20, STONE_HI);
+
+      // Arched dark gateway with iron portcullis
+      p.rect(scx - 6, 35, 12, 14, Mat.AIR);
+      p.hline(scx - 5, 34, 10, Mat.AIR);
+      p.hline(scx - 3, 33, 6, Mat.AIR);
+      // Portcullis iron grate (upper half)
+      for (let gx = scx - 4; gx <= scx + 4; gx += 2) {
+        p.vline(gx, 34, 7, IRON_LIGHT);
+      }
+      p.hline(scx - 5, 36, 10, IRON_MID);
+      p.hline(scx - 5, 39, 10, IRON_MID);
+
+      // Stone steps leading up to gate
+      p.rect(scx - 8, baseY - 2, 16, 3, STONE_LIGHT);
+      p.hline(scx - 8, baseY - 2, 16, STONE_HI);
+      p.rect(scx - 7, baseY - 4, 14, 2, STONE_MID);
+      p.hline(scx - 7, baseY - 4, 14, STONE_LIGHT);
+
+      // Two lit wall torches flanking the gateway
+      p.torch(scx - 8, 39);
+      p.torch(scx + 8, 39);
+    } else if (kind === 6) {
+      // 6: Big Striped Tent (atlas 64x56 sprite, center cx=32, baseY=51)
+      anchorFoundation(cx - 19, cx + 19, sy, Mat.HARDWOOD, Mat.SOFTWOOD);
+      const p = makePen(cx - 32, sy - 51);
+      const scx = 32;
+      const baseY = 51;
+
+      // Center wooden pole & top red flag
+      p.vline(scx, 7, 12, WOOD_LIGHT);
+      p.px(scx, 6, GOLD_LIGHT);
+      p.rect(scx + 1, 7, 7, 3, RED_MID);
+      p.hline(scx + 1, 7, 7, RED_LIGHT);
+      p.rect(scx + 8, 7, 4, 2, RED_MID);
+
+      // Side pennants & guy ropes
+      p.line(scx - 18, 25, scx - 28, baseY, ROPE_MID);
+      p.line(scx + 18, 25, scx + 28, baseY, ROPE_MID);
+      p.px(scx - 28, baseY, ROPE_DARK);
+      p.px(scx + 28, baseY, ROPE_DARK);
+
+      // Tent dark interior & wooden floor
+      p.rect(scx - 14, 30, 28, 20, Mat.AIR);
+      p.plankRect(scx - 14, baseY - 3, 28, 4, WOOD_MID, WOOD_LIGHT, WOOD_SHADOW, WOOD_DARK, 2);
+
+      // Interior wooden table with glowing lantern (left-center)
+      p.rect(scx - 9, baseY - 8, 8, 2, WOOD_LIGHT);
+      p.vline(scx - 8, baseY - 6, 4, WOOD_SHADOW);
+      p.vline(scx - 3, baseY - 6, 4, WOOD_SHADOW);
+      // Glowing lantern
+      p.rect(scx - 6, baseY - 12, 3, 4, IRON_MID);
+      p.rect(scx - 5, baseY - 11, 1, 2, Mat.EMBER);
+      p.px(scx - 5, baseY - 13, IRON_LIGHT);
+
+      // Interior iron-bound treasure chest (right-center)
+      p.rect(scx + 3, baseY - 9, 9, 6, WOOD_MID);
+      p.hline(scx + 3, baseY - 9, 9, IRON_LIGHT);
+      p.hline(scx + 3, baseY - 6, 9, IRON_MID);
+      p.vline(scx + 3, baseY - 9, 6, IRON_MID);
+      p.vline(scx + 11, baseY - 9, 6, IRON_MID);
+      p.px(scx + 7, baseY - 7, GOLD_LIGHT); // lock
+
+      // Striped tent walls (alternating red & cream fabric)
+      for (let y = 26; y <= baseY; y++) {
+        const spread = Math.floor((y - 26) * 0.16);
+        const leftEdge = scx - 18 - spread;
+        const rightEdge = scx + 18 + spread;
+        for (let x = leftEdge; x <= rightEdge; x++) {
+          // Parted front flaps opening
+          const openW = Math.min(11, Math.floor((y - 25) * 0.55));
+          if (x > scx - openW && x < scx + openW) continue;
+          const stripe = Math.floor((x - leftEdge) / 5) % 2;
+          p.px(x, y, stripe === 0 ? RED_MID : CREAM_MID);
+        }
+      }
+
+      // Parted curtain tie-back highlights
+      p.line(scx - 3, 27, scx - 11, 44, CREAM_LIGHT);
+      p.line(scx + 3, 27, scx + 11, 44, CREAM_LIGHT);
+
+      // Conical striped pavilion roof canopy
+      for (let i = 0; i < 13; i++) {
+        const ry = 14 + i;
+        const hw = Math.floor(2 + i * 1.5);
+        for (let x = scx - hw; x <= scx + hw; x++) {
+          const rel = Math.floor(((x - (scx - hw)) / Math.max(1, hw * 2)) * 7);
+          const isRed = rel % 2 === 0;
+          const c = isRed
+            ? (i < 4 ? RED_LIGHT : RED_MID)
+            : (i < 4 ? CREAM_LIGHT : CREAM_MID);
+          p.px(x, ry, c);
+        }
+      }
+      // Scalloped roof trim
+      for (let x = scx - 20; x <= scx + 20; x += 4) {
+        p.hline(x, 27, 3, RED_DARK);
+        p.px(x + 1, 28, CREAM_SHADOW);
+      }
+    } else {
+      // 7: Wooden Gallows / Frontier Outpost (atlas 64x56 sprite, baseY=51, platY=34)
+      anchorFoundation(cx - 15, cx + 15, sy, Mat.GRANITE, Mat.BASALT);
+      const p = makePen(cx - 32, sy - 51);
+      const baseY = 51;
+      const platY = 34;
+
+      // Cross-braced wooden support legs under platform
+      const legXs = [21, 33, 45, 53];
+      for (const lx of legXs) {
+        p.rect(lx, platY + 3, 3, baseY - (platY + 2), WOOD_SHADOW);
+        p.vline(lx, platY + 3, baseY - (platY + 2), WOOD_LIGHT);
+        p.vline(lx + 2, platY + 3, baseY - (platY + 2), WOOD_DARK);
+      }
+      // Diagonal X-braces between legs
+      p.line(23, platY + 4, 33, baseY - 1, WOOD_MID);
+      p.line(33, platY + 4, 23, baseY - 1, WOOD_SHADOW);
+      p.line(35, platY + 4, 45, baseY - 1, WOOD_MID);
+      p.line(45, platY + 4, 35, baseY - 1, WOOD_SHADOW);
+      p.line(47, platY + 4, 53, baseY - 1, WOOD_MID);
+
+      // Back wooden railing
+      p.hline(20, platY - 7, 36, WOOD_LIGHT);
+      p.hline(20, platY - 6, 36, WOOD_DARK);
+      for (let rx = 21; rx <= 54; rx += 5) {
+        p.rect(rx, platY - 6, 2, 6, WOOD_MID);
+      }
+
+      // Raised hardwood platform deck
+      p.plankRect(19, platY, 38, 4, WOOD_MID, WOOD_LIGHT, WOOD_SHADOW, WOOD_DARK, 2);
+      p.hline(19, platY, 38, SOFT_LIGHT);
+
+      // Recessed trapdoor in the center floor
+      p.rect(34, platY + 1, 9, 2, WOOD_DARK);
+      p.hline(35, platY + 1, 7, WOOD_SHADOW);
+
+      // Metal release lever on the right
+      p.rect(48, platY - 2, 5, 2, IRON_MID);
+      p.hline(49, platY - 2, 3, IRON_LIGHT);
+      p.line(50, platY - 2, 47, platY - 7, IRON_LIGHT);
+      p.px(47, platY - 7, WOOD_LIGHT);
+
+      // Wooden staircase with handrail on the left
+      for (let s = 0; s < 6; s++) {
+        const sx = 17 - s * 2;
+        const sy2 = platY + 2 + s * 3;
+        p.rect(sx, sy2, 6, 2, WOOD_LIGHT);
+        p.hline(sx, sy2 + 1, 6, WOOD_DARK);
+      }
+      // Stair stringers & handrail
+      p.line(19, platY + 1, 7, baseY, WOOD_SHADOW);
+      p.line(23, platY + 3, 12, baseY, WOOD_DARK);
+      p.line(19, platY - 6, 7, baseY - 7, WOOD_LIGHT);
+      p.vline(7, baseY - 7, 7, WOOD_MID);
+      p.vline(13, baseY - 12, 6, WOOD_MID);
+
+      // Sturdy wooden gallows crossbeam frame
+      p.rect(28, 12, 3, platY - 12, WOOD_MID);
+      p.vline(28, 12, platY - 12, WOOD_LIGHT);
+      p.vline(30, 12, platY - 12, WOOD_DARK);
+
+      p.rect(45, 12, 3, platY - 12, WOOD_MID);
+      p.vline(45, 12, platY - 12, WOOD_LIGHT);
+      p.vline(47, 12, platY - 12, WOOD_DARK);
+
+      // Top crossbeam
+      p.rect(26, 10, 24, 3, WOOD_MID);
+      p.hline(26, 10, 24, WOOD_LIGHT);
+      p.hline(26, 12, 24, WOOD_DARK);
+
+      // Corner angle braces
+      p.line(31, 16, 34, 13, WOOD_SHADOW);
+      p.line(44, 16, 41, 13, WOOD_SHADOW);
+
+      // Knotted rope noose hanging in the center
+      const nx = 38;
+      p.rect(nx - 1, 10, 3, 3, ROPE_LIGHT);
+      p.vline(nx, 13, 6, ROPE_MID);
+      p.rect(nx - 1, 18, 3, 2, ROPE_LIGHT);
+      p.px(nx - 1, 20, ROPE_MID);
+      p.px(nx + 1, 20, ROPE_MID);
+      p.vline(nx - 2, 21, 3, ROPE_LIGHT);
+      p.vline(nx + 2, 21, 3, ROPE_MID);
+      p.hline(nx - 1, 24, 3, ROPE_MID);
+    }
+    if (kind === 8) {
+      // 8: Monumental Grand Citadel (~240w x 140h) with solid non-blocking back-walls & non-burning torches
+      for (let wy = sy - 145; wy <= sy - 1; wy++) {
+        for (let wx = cx - 124; wx <= cx + 124; wx++) {
+          put(wx, wy, Mat.AIR);
+        }
+      }
+      anchorFoundation(cx - 118, cx + 118, sy, Mat.GRANITE, Mat.BASALT);
+
+      const cRect = (rx: number, ry: number, rw: number, rh: number, mat: Mat, temp = 20): void => {
+        for (let dy = 0; dy < rh; dy++) {
+          for (let dx = 0; dx < rw; dx++) {
+            put(rx + dx, ry + dy, mat, temp);
+          }
+        }
+      };
+      const cBrick = (rx: number, ry: number, rw: number, rh: number, m1: Mat, m2: Mat, bw = 6, bh = 3): void => {
+        for (let dy = 0; dy < rh; dy++) {
+          const isH = dy % bh === bh - 1;
+          const off = (Math.floor(dy / bh) & 1) * (bw >> 1);
+          for (let dx = 0; dx < rw; dx++) {
+            put(rx + dx, ry + dy, isH || (dx + off) % bw === bw - 1 ? m2 : m1);
+          }
+        }
+      };
+
+      // 1. Underground Crypt / Dungeon beneath the Keep (lined with solid WALL_STONE backwall!)
+      cBrick(cx - 44, sy + 2, 89, 24, Mat.BASALT, Mat.GRANITE, 6, 3);
+      cRect(cx - 40, sy + 5, 81, 17, Mat.WALL_STONE);
+      cRect(cx - 40, sy + 22, 81, 2, Mat.GRANITE);
+      for (let px = cx - 30; px <= cx + 30; px += 15) {
+        cRect(px, sy + 5, 3, 17, Mat.GRANITE);
+        // Arched vault ribs
+        cRect(px - 2, sy + 5, 7, 2, Mat.SANDSTONE);
+        put(px + 1, sy + 11, Mat.IRON);
+        put(px + 1, sy + 10, Mat.TORCH, 24);
+        put(px + 1, sy + 9, Mat.TORCH, 24);
+      }
+      // Crypt sarcophagus & treasure
+      cRect(cx - 5, sy + 18, 11, 4, Mat.GOLD);
+      cRect(cx - 2, sy + 16, 5, 2, Mat.LUMEN_CRYSTAL, 24);
+
+      // 2. Outer Curtain Walls, Battlements & Side Bridge Ramps
+      cBrick(cx - 114, sy - 34, 229, 34, Mat.SANDSTONE, Mat.GRANITE, 7, 3);
+      cRect(cx - 114, sy - 36, 229, 2, Mat.QUARTZ);
+      for (let dx = -114; dx <= 112; dx += 8) {
+        cRect(cx + dx, sy - 41, 4, 5, Mat.SANDSTONE);
+        cRect(cx + dx, sy - 42, 4, 1, Mat.QUARTZ);
+      }
+      // Side battlements walkways with wall-mounted torches
+      for (const wx of [cx - 94, cx - 82, cx + 80, cx + 92]) {
+        cRect(wx, sy - 38, 1, 2, Mat.IRON);
+        cRect(wx, sy - 40, 1, 2, Mat.TORCH, 24);
+      }
+
+      // 3. Outer Flanking Bastion Towers (4 towers)
+      for (const tx of [cx - 116, cx - 72, cx + 56, cx + 100]) {
+        const isOuter = tx === cx - 116 || tx === cx + 100;
+        const th = isOuter ? 78 : 92;
+        cBrick(tx, sy - th, 17, th, Mat.SANDSTONE, Mat.GRANITE, 6, 3);
+        cRect(tx - 1, sy - th - 2, 19, 2, Mat.GOLD);
+        for (let row = 0; row <= 14; row++) {
+          const hw = 10 - Math.floor(row * 0.7);
+          cRect(tx + 8 - hw, sy - th - 3 - row, hw * 2 + 1, 1, (row & 1) === 0 ? Mat.COPPER : Mat.GOLD);
+        }
+        cRect(tx + 8, sy - th - 24, 1, 7, Mat.GOLD);
+        cRect(tx + 9, sy - th - 23, 8, 4, Mat.TENT_CLOTH);
+        for (const wy of [sy - 26, sy - 48, sy - 66]) {
+          if (wy > sy - th + 6) {
+            cRect(tx + 6, wy, 5, 9, Mat.GLASS);
+            cRect(tx + 7, wy + 2, 3, 5, Mat.LUMEN_CRYSTAL, 24);
+          }
+        }
+      }
+
+      // 4. Grand Central Keep (soaring 4-story citadel, 78w x 106h)
+      cBrick(cx - 39, sy - 104, 79, 104, Mat.GRANITE, Mat.SANDSTONE, 7, 4);
+      cRect(cx - 41, sy - 107, 83, 3, Mat.GOLD);
+      for (let row = 0; row <= 22; row++) {
+        const hw = 39 - Math.floor(row * 1.7);
+        if (hw >= 0) {
+          cRect(cx - hw, sy - 108 - row, hw * 2 + 1, 1, (row & 1) === 0 ? Mat.COPPER : Mat.GOLD);
+        }
+      }
+      cRect(cx, sy - 138, 1, 8, Mat.GOLD);
+      cRect(cx + 1, sy - 137, 11, 5, Mat.TENT_CLOTH);
+      put(cx, sy - 139, Mat.LUMEN_CRYSTAL, 28);
+
+      // 5. 4-Story Interior Halls with solid WALL_STONE / WALL_WOOD back-walls (NO sky bleed-through!)
+      const floors = [0, 24, 48, 72, 96];
+      for (let f = 0; f < floors.length - 1; f++) {
+        const fy = sy - floors[f];
+        const ceilY = sy - floors[f + 1];
+        const backMat = f === 0 || f === 3 ? Mat.WALL_STONE : Mat.WALL_WOOD;
+        cRect(cx - 33, ceilY + 2, 67, fy - ceilY - 2, backMat);
+        // Timber wainscoting along bottom 4 cells of each room
+        cRect(cx - 33, fy - 4, 67, 4, Mat.WALL_WOOD);
+        // Hardwood floor beam
+        cRect(cx - 33, ceilY, 67, 2, Mat.HARDWOOD);
+        // Arched stone vault corners
+        cRect(cx - 33, ceilY + 2, 4, 3, Mat.SANDSTONE);
+        cRect(cx + 30, ceilY + 2, 4, 3, Mat.SANDSTONE);
+        // Interior columns
+        for (const px of [cx - 24, cx + 22]) {
+          cRect(px, ceilY + 2, 3, fy - ceilY - 2, Mat.SANDSTONE);
+        }
+        // Hanging iron & non-burning TORCH chandeliers
+        for (const lx of [cx - 12, cx + 12]) {
+          cRect(lx, ceilY + 2, 1, 4, Mat.IRON);
+          cRect(lx - 2, ceilY + 6, 5, 1, Mat.GOLD);
+          put(lx - 2, ceilY + 5, Mat.TORCH, 24);
+          put(lx + 2, ceilY + 5, Mat.TORCH, 24);
+          put(lx, ceilY + 5, Mat.TORCH, 24);
+        }
+        // Interior wooden staircase connecting floors (alternating left/right)
+        const stairX = (f & 1) === 0 ? cx + 26 : cx - 32;
+        for (let step = 0; step < 12; step++) {
+          cRect(stairX + (step >> 1), fy - 2 - step * 2, 5, 2, Mat.SOFTWOOD);
+        }
+      }
+
+      // Royal Tapestries on 2nd floor
+      for (const bx of [cx - 20, cx + 17]) {
+        cRect(bx, sy - 44, 4, 14, Mat.TENT_CLOTH);
+        cRect(bx + 1, sy - 42, 2, 10, Mat.GOLD);
+      }
+
+      // Library / Alchemy shelves on 4th floor
+      for (const sx of [cx - 20, cx + 10]) {
+        cRect(sx, sy - 86, 11, 14, Mat.SOFTWOOD);
+        cRect(sx + 1, sy - 84, 9, 2, Mat.HARDWOOD);
+        cRect(sx + 1, sy - 79, 9, 2, Mat.HARDWOOD);
+        put(sx + 2, sy - 85, Mat.GLASS);
+        put(sx + 5, sy - 85, Mat.LUMEN_CRYSTAL, 24);
+        put(sx + 8, sy - 80, Mat.TORCH, 24);
+      }
+
+      // Ground-floor Grand Throne Room
+      cRect(cx - 4, sy - 8, 9, 8, Mat.GOLD);
+      cRect(cx - 2, sy - 11, 5, 3, Mat.LUMEN_CRYSTAL, 26);
+      cRect(cx - 18, sy - 4, 6, 4, Mat.GOLD);
+      cRect(cx + 13, sy - 4, 6, 4, Mat.GOLD);
+
+      // 3rd-floor Grand Stained-Glass Rose Window
+      cRect(cx - 7, sy - 68, 15, 15, Mat.GLASS);
+      cRect(cx - 4, sy - 65, 9, 9, Mat.QUARTZ);
+      cRect(cx - 2, sy - 63, 5, 5, Mat.LUMEN_CRYSTAL, 26);
+
+      // 6. Grand Gatehouse & Portcullis (with WALL_STONE arch behind)
+      cRect(cx - 10, sy - 18, 21, 18, Mat.WALL_STONE);
+      cRect(cx - 12, sy - 20, 25, 2, Mat.IRON);
+      for (let dx = -8; dx <= 8; dx += 2) {
+        cRect(cx + dx, sy - 18, 1, 6, Mat.IRON);
+      }
+      for (const bx of [cx - 16, cx + 14]) {
+        cRect(bx, sy - 3, 3, 3, Mat.IRON);
+        cRect(bx, sy - 6, 3, 3, Mat.TORCH, 24);
+      }
+    }
+}
+
+export function generateChunk(
+  seed: number,
+  cx: number,
+  cy: number,
+  config?: Partial<WorldGenConfig>
+): Uint32Array {
+  const terrainScale = config?.terrainScale ?? 1.0;
+  const caveDensity = config?.caveDensity ?? 1.0;
+  const asteroidDensity = config?.asteroidDensity ?? 1.0;
+  const foliageDensity = config?.foliageDensity ?? 1.0;
+  const oreRichness = config?.oreRichness ?? 1.0;
   const ctx = getSeedContext(seed);
   const cells = new Uint32Array(CHUNK_CELLS);
 
@@ -1240,10 +2531,14 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   }
 
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   // 1. OUTER SPACE (wy < Y_SPACE) & EXOSPHERE TRANSITION
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   if (y0 < Y_SPACE + 64) {
-    const bodies = collectSpaceBodies(seed, x0, y0, x1, y1);
+    const bodies = asteroidDensity <= 0.01 ? [] : collectSpaceBodies(seed, x0, y0, x1, y1);
     const spaceMaxLy = Math.min(CHUNK_SIZE, Y_SPACE + 64 - y0);
 
     for (let ly = 0; ly < spaceMaxLy; ly++) {
@@ -1326,7 +2621,11 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   }
 
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   // 2. TROPOSPHERE CLOUD BANKS (Y_EXOSPHERE .. -220)
+  // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
   // ---------------------------------------------------------------------------
   if (y1 >= Y_EXOSPHERE && y0 <= -220) {
     const lyStart = Math.max(0, Y_EXOSPHERE - y0);
@@ -1366,7 +2665,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   for (let lx = 0; lx < CHUNK_SIZE; lx++) {
     const wx = x0 + lx;
     const w = computeSurfaceWeights(ctx, wx);
-    const sy = computeSurfaceYFromContext(ctx, wx, w);
+    const sy = computeSurfaceYFromContext(ctx, wx, w, terrainScale);
     surfYs[lx] = sy;
     surfBiomes[lx] = w.dominant;
     if (sy < minSurfY) minSurfY = sy;
@@ -1421,7 +2720,11 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   const geodes = y1 >= Y_DEEP_CORE - 32 ? collectCoreGeodes(seed, x0, y0, x1, y1) : [];
 
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   // 3, 4, 5. SURFACE, SUBTERRANEAN CAVES, AND MANTLE / DEEP CORE
+  // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
   // ---------------------------------------------------------------------------
   for (let ly = 0; ly < CHUNK_SIZE; ly++) {
     const wy = y0 + ly;
@@ -1506,7 +2809,7 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
         }
 
         // Deep ore flecks
-        if (mat !== Mat.BEDROCK && ctx.ore.noise2D(wx * 0.06, wy * 0.06) > 0.75) {
+    if (mat !== Mat.BEDROCK && oreRichness > 0.01 && ctx.ore.noise2D(wx * 0.06, wy * 0.06) > 0.75 - (oreRichness - 1.0) * 0.15) {
           mat = Mat.GOLD;
         }
 
@@ -1706,6 +3009,46 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
             mat = Mat.GRANITE;
             if (sy < -10) tempOverride = -6;
           }
+        } else if (biome === 'aurora') {
+          const ah = hash2D(wx, wy, seed ^ 0xa040);
+          if (depth < 3) {
+            if (depth === 0 && (ah & 63) === 0) {
+              mat = Mat.LUMEN_CRYSTAL;
+            } else if (depth <= 1 && (ah & 31) === 1) {
+              mat = Mat.GLOWING_MOSS;
+            } else {
+              mat = Mat.SNOW;
+              tempOverride = -6;
+            }
+          } else if (depth < 11) {
+            if ((ah & 63) === 2) {
+              mat = Mat.LUMEN_CRYSTAL;
+            } else if ((ah & 31) === 3) {
+              mat = Mat.GLOWING_MOSS;
+            } else {
+              mat = Mat.TOPSOIL;
+              tempOverride = -3;
+            }
+          } else {
+            mat = Mat.GRANITE;
+            tempOverride = -2;
+          }
+        } else if (biome === 'cherry') {
+          if (depth === 0) {
+            mat = (hash2D(wx, wy, seed ^ 0xc4e4) & 3) === 0 ? Mat.CHERRY_LEAVES : Mat.GRASS;
+          } else if (depth < 6) {
+            mat = Mat.TOPSOIL;
+          }
+        } else if (biome === 'barren') {
+          const bh = hash2D(wx, wy, seed ^ 0xba44);
+          tempOverride = 28;
+          if (depth < 2) {
+            mat = (bh & 3) === 0 ? Mat.ASH : Mat.GRAVEL;
+          } else if (depth < 7) {
+            mat = (bh & 3) === 0 ? Mat.GRAVEL : Mat.BASALT;
+          } else {
+            mat = Mat.BASALT;
+          }
         } else if (biome === 'ocean') {
           if (depth < 6) {
             mat = Mat.WET_SAND;
@@ -1787,7 +3130,11 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   }
 
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   // GIANT QUARTZ GEODES IN DEEP CORE (seamless across chunk boundaries)
+  // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
   // ---------------------------------------------------------------------------
   for (const g of geodes) {
     const gx0 = Math.max(x0, g.cx - g.rx - 4);
@@ -1819,26 +3166,38 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   }
 
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   // CROSS-CHUNK SURFACE FLORA, TREES, BOULDERS, LOGS, KELP, PILLARS, & VENTS
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
   if (y1 >= minSurfY - 116 && y0 <= maxSurfY + 24) {
-    // 1. Wildflowers & forest mossy patches (strictly exclude Spawn Campsite glade wx = -28..+28)
-    for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-      const wx = x0 + lx;
-      if (wx >= -28 && wx <= 28) continue;
-      const sy = surfYs[lx];
-      const biome = surfBiomes[lx];
-      if ((biome === 'meadow' || biome === 'forest') && sy <= Y_SEA_LEVEL - 6) {
-        const fh = hashInt(wx, seed ^ 0xf10e12);
-        const chance = biome === 'meadow' ? 0.07 : 0.025;
-        if ((fh & 0xffff) / 65536 < chance) {
-          stampCell(cells, x0, y0, wx, sy - 1, Mat.WILDFLOWER, undefined, true);
-          if (((fh >>> 16) & 3) === 0) {
-            stampCell(cells, x0, y0, wx, sy - 2, Mat.WILDFLOWER, undefined, true);
+    // 1. Wildflowers, forest mossy patches & aurora surface tufts (strictly exclude Spawn Campsite glade wx = -28..+28)
+    if (foliageDensity > 0) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const wx = x0 + lx;
+        if (wx >= -28 && wx <= 28) continue;
+        const sy = surfYs[lx];
+        const biome = surfBiomes[lx];
+        if ((biome === 'meadow' || biome === 'forest') && sy <= Y_SEA_LEVEL - 6) {
+          const fh = hashInt(wx, seed ^ 0xf10e12);
+          const chance = (biome === 'meadow' ? 0.07 : 0.025) * foliageDensity;
+          if ((fh & 0xffff) / 65536 < chance) {
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.WILDFLOWER, undefined, true);
+            if (((fh >>> 16) & 3) === 0) {
+              stampCell(cells, x0, y0, wx, sy - 2, Mat.WILDFLOWER, undefined, true);
+            }
+          } else if (biome === 'forest' && (fh & 255) === 0) {
+            // Subtle luminous mossy ground tufts on ancient forest floor
+            stampCell(cells, x0, y0, wx, sy - 1, Mat.GLOWING_MOSS, undefined, true);
           }
-        } else if (biome === 'forest' && (fh & 255) === 0) {
-          // Subtle luminous mossy ground tufts on ancient forest floor
-          stampCell(cells, x0, y0, wx, sy - 1, Mat.GLOWING_MOSS, undefined, true);
+        } else if (biome === 'aurora' && sy <= Y_SEA_LEVEL - 4) {
+          const fh = hashInt(wx, seed ^ 0xa04012);
+          if ((fh & 0xffff) / 65536 < 0.02 * foliageDensity) {
+            const mat = (fh & 3) === 0 ? Mat.LUMEN_CRYSTAL : Mat.GLOWING_MOSS;
+            stampCell(cells, x0, y0, wx, sy - 1, mat, undefined, true);
+          }
         }
       }
     }
@@ -1856,56 +3215,85 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
 
       const w = computeSurfaceWeights(ctx, tx);
       const biome = w.dominant;
-      const sy = computeSurfaceYFromContext(ctx, tx, w);
+      const sy = computeSurfaceYFromContext(ctx, tx, w, terrainScale);
 
       const roll = (h & 0xffff) / 65536;
       if (biome === 'meadow' && sy <= Y_SEA_LEVEL - 7) {
-        if (roll < 0.30) {
+        if (roll < 0.30 * foliageDensity) {
           const kindRoll = (h >>> 16) % 10;
-          if (kindRoll < 4) {
+          if (kindRoll < 6) {
             const height = 28 + ((h >>> 8) % 15); // 28..42
             const trunkW = height >= 36 ? 4 : 3; // 3..4
             const canopyR = 11 + ((h >>> 12) % 6); // 11..16
             stampOakTree(cells, x0, y0, tx, sy, height, canopyR, trunkW, Mat.HARDWOOD, false, h);
-          } else if (kindRoll < 7) {
+          } else {
             const height = 26 + ((h >>> 8) % 12); // 26..37
             stampBirchTree(cells, x0, y0, tx, sy, height, h);
-          } else if (kindRoll < 9) {
-            const height = 38 + ((h >>> 8) % 18); // 38..55
-            stampConiferTree(cells, x0, y0, tx, sy, height, 3, h);
-          } else {
-            const height = 28 + ((h >>> 8) % 10); // 28..37
-            stampWeepingWillow(cells, x0, y0, tx, sy, height, h);
           }
         }
       } else if (biome === 'forest' && sy <= Y_SEA_LEVEL - 5) {
-        if (roll < 0.56) {
-          const isConifer = ((h >>> 24) & 1) === 0;
-          if (isConifer) {
-            const height = 55 + ((h >>> 8) % 34); // 55..88px towering redwoods
+        if (roll < 0.56 * foliageDensity) {
+          const kindRoll = (h >>> 24) % 10;
+          if (kindRoll < 4) {
+            // Tall pine
+            const height = 42 + ((h >>> 8) % 19); // 42..60
+            const trunkW = 3 + ((h >>> 15) & 1); // 3..4
+            stampConiferTree(cells, x0, y0, tx, sy, height, trunkW, h);
+          } else if (kindRoll < 8) {
+            // Towering redwood
+            const height = 60 + ((h >>> 8) % 29); // 60..88
             const trunkW = 4 + ((h >>> 15) % 3); // 4..6
             stampConiferTree(cells, x0, y0, tx, sy, height, trunkW, h);
           } else {
-            const height = 40 + ((h >>> 8) % 21); // 40..60px grand oaks
-            const canopyR = 15 + ((h >>> 12) % 6); // 15..20
-            stampOakTree(cells, x0, y0, tx, sy, height, canopyR, 4, Mat.HARDWOOD, true, h);
+            // Forest willow
+            const height = 30 + ((h >>> 8) % 12); // 30..41
+            stampWeepingWillow(cells, x0, y0, tx, sy, height, h);
           }
         }
-      } else if (biome === 'canyon_desert' && sy >= Y_SEA_LEVEL - 9 && sy <= Y_SEA_LEVEL - 2) {
-        if (roll < 0.24) {
-          const height = 24 + ((h >>> 8) % 13); // 24..36
-          const lean = ((h >>> 20) & 1) === 0 ? 1 : -1;
-          stampOasisPalm(cells, x0, y0, tx, sy, height, lean);
+      } else if (biome === 'canyon_desert' && sy <= Y_SEA_LEVEL - 2) {
+        if (sy >= Y_SEA_LEVEL - 10) {
+          if (roll < 0.24 * foliageDensity) {
+            const height = 24 + ((h >>> 8) % 13); // 24..36
+            const lean = ((h >>> 20) & 1) === 0 ? 1 : -1;
+            stampOasisPalm(cells, x0, y0, tx, sy, height, lean);
+          }
+        } else if (roll < 0.22 * foliageDensity) {
+          const height = 16 + ((h >>> 8) % 13); // 16..28
+          stampSaguaroCactus(cells, x0, y0, tx, sy, height, h);
         }
-      } else if (biome === 'alpine_glacier' && sy < -45) {
-        // Rare cascading alpine waterfalls from high glacial cliffs
-        if (roll < 0.08) {
+      } else if (biome === 'alpine_glacier') {
+        if (sy < -45 && roll < 0.08) {
+          // Rare cascading alpine waterfalls from high glacial cliffs
           const dropLen = 26 + ((h >>> 8) % 30);
           for (let dy = 0; dy < dropLen; dy++) {
             const wy = sy + dy;
             stampCell(cells, x0, y0, tx, wy, Mat.WATER, 6, true);
             stampCell(cells, x0, y0, tx + 1, wy, Mat.WATER, 6, true);
           }
+        } else if (sy <= -8 && sy >= -120 && roll < 0.14 * foliageDensity) {
+          const height = 24 + ((h >>> 8) % 14); // 24..37
+          stampFrostPine(cells, x0, y0, tx, sy, height, h);
+        }
+      } else if (biome === 'aurora' && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.32 * foliageDensity) {
+          if (((h >>> 20) % 3) === 0) {
+            const height = 28 + ((h >>> 8) % 12); // 28..39
+            stampAuroraWillow(cells, x0, y0, tx, sy, height, h);
+          } else {
+            const height = 34 + ((h >>> 8) % 20); // 34..53
+            stampAuroraPine(cells, x0, y0, tx, sy, height, h);
+          }
+        }
+      } else if (biome === 'cherry' && sy <= Y_SEA_LEVEL - 4) {
+        if (roll < 0.38 * foliageDensity) {
+          const height = 28 + ((h >>> 8) % 14); // 28..41
+          const canopyR = 11 + ((h >>> 16) % 5); // 11..15
+          stampOakTree(cells, x0, y0, tx, sy, height, canopyR, 3, Mat.HARDWOOD, false, h, Mat.CHERRY_LEAVES);
+        }
+      } else if (biome === 'barren' && sy <= Y_SEA_LEVEL - 2) {
+        if (roll < 0.08 * foliageDensity) {
+          const height = 14 + ((h >>> 8) % 12); // 14..25
+          stampDeadSnag(cells, x0, y0, tx, sy, height, h);
         }
       }
     }
@@ -2002,8 +3390,17 @@ export function generateChunk(seed: number, cx: number, cy: number): Uint32Array
   }
 
   // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
+  // ---------------------------------------------------------------------------
+  stampFixedStructures(cells, seed, ctx, x0, y0, x1, y1, terrainScale);
+
+  // ---------------------------------------------------------------------------
   // SPAWN CAMPSITE (Campfire + Guaranteed Headroom + A-Frame Tent)
   // Stamped last so framing trees/flora can never block headroom or tent walls.
+  // ---------------------------------------------------------------------------
+  // FIXED PIXEL-ART STRUCTURES (sparse across surface)
   // ---------------------------------------------------------------------------
   const campY = ctx.spawnCampY;
   if (x0 <= 70 && x1 >= -24 && y0 <= campY + 4 && y1 >= campY - 48) {

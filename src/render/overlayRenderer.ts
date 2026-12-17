@@ -1,5 +1,6 @@
 import {
   EVOLUTION_STAGES,
+  type BiomeId,
   type CloneScarfStyle,
   type EvolutionStage,
   type SandboxToolType,
@@ -337,12 +338,58 @@ export interface OverlayRenderState {
   timeSec: number;
   timeOfDay: number;
   weather?: WeatherType;
+  biome?: BiomeId;
+  sampleMat?: (wx: number, wy: number) => number;
   player: OverlayActorView;
   clone?: OverlayCloneState | null;
   vfx?: OverlayVFX;
   wildlife?: readonly OverlayWildlife[];
   sandbox?: OverlaySandboxPreview | null;
 }
+
+const MAX_BIOME_MOTES = 96;
+const MAX_WIND_RIBBONS = 16;
+
+interface BiomeMote {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  rot: number;
+  rotSpeed: number;
+  phase: number;
+  freq: number;
+  amp: number;
+  alpha: number;
+  colorIdx: number;
+  kind: number; // 0: leaf, 1: needle, 2: sand/dust, 3: snow/ice, 4: boreal glow, 5: ash/ember
+}
+
+interface WindRibbon {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  length: number;
+  amp: number;
+  freq: number;
+  phase: number;
+  life: number;
+  maxLife: number;
+  curlDir: number;
+  curlRadius: number;
+  alpha: number;
+}
+
+const MEADOW_MOTE_COLORS = ['#68a84b', '#88c057', '#d8a93e', '#e5c158'] as const;
+const CHERRY_MOTE_COLORS = ['#ff9ec4', '#ffc2db', '#f58cb6', '#ffe0ee'] as const;
+const FOREST_MOTE_COLORS = ['#2f6b3d', '#3e7d47', '#c46b2b', '#d98a38'] as const;
+const DESERT_MOTE_COLORS = ['#d8b078', '#e6c690', '#c69358', '#efd6a6'] as const;
+const ALPINE_MOTE_COLORS = ['#eef7ff', '#cfe9ff', '#b5dcff', '#ffffff'] as const;
+const AURORA_MOTE_COLORS = ['#56f2b4', '#49d8e8', '#a378ff', '#78ffcf'] as const;
+const BARREN_MOTE_COLORS = ['#3b3638', '#52494b', '#d95b26', '#ff8738'] as const;
 
 interface FlightRibbonSample {
   x: number;
@@ -363,6 +410,47 @@ export class OverlayRenderer {
   // Lightweight rolling history for aerodynamic Mach/airflow ribbons behind hero
   private readonly flightTrail: FlightRibbonSample[] = [];
   private lastTrailTime = 0;
+
+  // Pooled screen-space atmospheric VFX (zero per-frame allocations)
+  private readonly biomeMotes: BiomeMote[] = Array.from({ length: MAX_BIOME_MOTES }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    size: 2,
+    rot: 0,
+    rotSpeed: 0,
+    phase: 0,
+    freq: 1,
+    amp: 12,
+    alpha: 0.6,
+    colorIdx: 0,
+    kind: 0,
+  }));
+  private readonly windRibbons: WindRibbon[] = Array.from({ length: MAX_WIND_RIBBONS }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    length: 80,
+    amp: 4,
+    freq: 0.08,
+    phase: 0,
+    life: 0,
+    maxLife: 1.5,
+    curlDir: 1,
+    curlRadius: 8,
+    alpha: 0.25,
+  }));
+  private lastTimeSec = 0;
+  private biomeBlend = { desert: 0, alpine: 0, aurora: 0, barren: 0 };
+  private lastCamX = 0;
+  private lastCamY = 0;
+  private hasLastCam = false;
+  private moteSpawnAccum = 0;
+  private windSpawnAccum = 0;
+  private rngState = 0x9e3779b9;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -389,10 +477,23 @@ export class OverlayRenderer {
 
     this.updateFlightTrail(state);
 
+    const dt =
+      this.lastTimeSec > 0 && state.timeSec >= this.lastTimeSec
+        ? Math.min(0.05, state.timeSec - this.lastTimeSec)
+        : 1 / 60;
+    this.lastTimeSec = state.timeSec;
+
+    // 0. Biome & Time-of-Day atmospheric background layers (behind weather, entities, HUD)
+    this.drawBiomeAndTimeBackground(ctx, state);
+
     // Subtle weather streaks in screen space behind hero
     if (state.weather && state.weather !== 'clear') {
       this.drawWeatherOverlay(ctx, state.weather, state.timeSec, state.cameraX, state.cameraY);
     }
+
+    // 0b. Pooled screen-space curling wind breeze ribbons & falling biome leaves/motes
+    this.updateAndDrawWindRibbons(ctx, state, dt);
+    this.updateAndDrawBiomeMotes(ctx, state, dt);
 
     // World-to-screen transform
     ctx.save();
@@ -3533,6 +3634,546 @@ export class OverlayRenderer {
       }
     }
 
+    ctx.restore();
+  }
+
+  private nextRand(): number {
+    let x = this.rngState | 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.rngState = x;
+    return (x >>> 0) / 4294967296;
+  }
+
+  private drawBiomeAndTimeBackground(ctx: CanvasRenderingContext2D, state: OverlayRenderState): void {
+    // Only render sky/surface atmospheric layers when not deep underground
+    const camY = state.cameraY;
+    if (camY > 280) return;
+
+    const w = this.width;
+    const h = this.height;
+    const biome: BiomeId = state.biome ?? 'meadow';
+    const dt = Math.min(0.1, Math.max(0.001, state.timeSec - this.lastTimeSec));
+    const lerpRate = Math.min(1, dt * 1.8);
+    const targetDesert = biome === 'canyon_desert' ? 1 : 0;
+    const targetAlpine = biome === 'alpine_glacier' ? 1 : 0;
+    const targetAurora =
+      biome === 'aurora' ||
+      biome === 'alpine_glacier' ||
+      biome === 'exosphere' ||
+      biome === 'troposphere' ||
+      biome === 'outer_space'
+        ? 1
+        : 0;
+    const targetBarren =
+      biome === 'barren' || biome === 'deep_core' || biome === 'lava_sea' || biome === 'caverns' ? 1 : 0;
+
+    this.biomeBlend.desert += (targetDesert - this.biomeBlend.desert) * lerpRate;
+    this.biomeBlend.alpine += (targetAlpine - this.biomeBlend.alpine) * lerpRate;
+    this.biomeBlend.aurora += (targetAurora - this.biomeBlend.aurora) * lerpRate;
+    this.biomeBlend.barren += (targetBarren - this.biomeBlend.barren) * lerpRate;
+    const tod = ((state.timeOfDay % 1) + 1) % 1;
+    const sunElev = Math.sin((tod - 0.25) * Math.PI * 2); // +1 noon, 0 dawn/sunset, -1 midnight
+    const surfaceFade = camY <= 140 ? 1 : Math.max(0, 1 - (camY - 140) / 140);
+    if (surfaceFade <= 0.01) return;
+
+    ctx.save();
+
+    // --- 1. Time-of-day atmospheric layers ---
+    // Dawn (around 0.25): soft rose mist along the horizon
+    const dawnDist = Math.abs(tod - 0.25);
+    const dawnWeight = Math.max(0, 1 - dawnDist / 0.11);
+    if (dawnWeight > 0.01) {
+      const roseGrad = ctx.createLinearGradient(0, h * 0.48, 0, h);
+      roseGrad.addColorStop(0, 'rgba(244, 168, 184, 0)');
+      roseGrad.addColorStop(0.65, `rgba(244, 168, 184, ${(0.075 * dawnWeight * surfaceFade).toFixed(4)})`);
+      roseGrad.addColorStop(1, `rgba(255, 204, 182, ${(0.11 * dawnWeight * surfaceFade).toFixed(4)})`);
+      ctx.fillStyle = roseGrad;
+      ctx.fillRect(0, h * 0.48, w, h * 0.52);
+    }
+
+    // Noon (sunElev > 0.35): crisp zenith sunbeams
+    const noonWeight = Math.max(0, (sunElev - 0.35) / 0.65);
+    if (noonWeight > 0.01 && state.weather !== 'storm' && state.weather !== 'rain') {
+      const beamAlpha = 0.045 * noonWeight * surfaceFade;
+      const sway = Math.sin(state.timeSec * 0.18) * 18;
+      for (let i = 0; i < 4; i++) {
+        const bx = w * (0.14 + i * 0.24) + sway * (i % 2 === 0 ? 1 : -0.7);
+        const bw = w * (0.07 + (i % 2) * 0.04);
+        const beamGrad = ctx.createLinearGradient(bx, 0, bx + bw * 1.4, h * 0.85);
+        beamGrad.addColorStop(0, `rgba(255, 248, 224, ${beamAlpha.toFixed(4)})`);
+        beamGrad.addColorStop(1, 'rgba(255, 248, 224, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx + bw, 0);
+        ctx.lineTo(bx + bw * 2.3, h * 0.85);
+        ctx.lineTo(bx + bw * 0.9, h * 0.85);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Sunset (around 0.75): warm amber/crimson horizon glow
+    const sunsetDist = Math.abs(tod - 0.75);
+    const sunsetWeight = Math.max(0, 1 - sunsetDist / 0.12);
+    if (sunsetWeight > 0.01) {
+      const glowGrad = ctx.createLinearGradient(0, h * 0.38, 0, h);
+      glowGrad.addColorStop(0, 'rgba(255, 118, 64, 0)');
+      glowGrad.addColorStop(0.6, `rgba(236, 92, 62, ${(0.095 * sunsetWeight * surfaceFade).toFixed(4)})`);
+      glowGrad.addColorStop(1, `rgba(255, 168, 76, ${(0.14 * sunsetWeight * surfaceFade).toFixed(4)})`);
+      ctx.fillStyle = glowGrad;
+      ctx.fillRect(0, h * 0.38, w, h * 0.62);
+    }
+
+    // Night (sunElev < -0.05): twinkling stars + crescent moon
+    const nightWeight = Math.max(0, Math.min(1, (-sunElev - 0.05) / 0.55));
+    if (nightWeight > 0.01 && camY < 160) {
+      const starAlphaBase = 0.52 * nightWeight * surfaceFade;
+      const fr = (n: number): number => {
+        const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+        return v - Math.floor(v);
+      };
+      for (let i = 0; i < 42; i++) {
+        const sx = fr(i + 3.1) * w;
+        const sy = fr(i + 17.9) * h * 0.56;
+        const twinkle = 0.45 + 0.55 * Math.sin(state.timeSec * (1.4 + fr(i + 7.3) * 2.2) + i * 2.1);
+        ctx.fillStyle = `rgba(232, 240, 255, ${(starAlphaBase * twinkle).toFixed(4)})`;
+        const s = fr(i + 23.7) > 0.82 ? 2 : 1;
+        ctx.fillRect(Math.round(sx), Math.round(sy), s, s);
+      }
+
+      // Crescent moon in upper right sky
+      const mx = w * 0.82;
+      const my = h * 0.16;
+      const mr = 14;
+      ctx.save();
+      ctx.globalAlpha = 0.42 * nightWeight * surfaceFade;
+      ctx.fillStyle = '#e8f0ff';
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.arc(mx + 6, my - 3, mr * 0.88, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // --- 2. Biome atmospheric silhouettes & sky features ---
+    // Aurora Borealis: undulating green/cyan/violet sky curtains in aurora/alpine/high-altitude biomes (vivid at dusk/night)
+    // Aurora Borealis curtains (smoothly blended across aurora / alpine / space)
+    const duskNightBoost = Math.max(nightWeight, sunsetWeight * 0.65, dawnWeight * 0.45);
+    const auroraFactor =
+      this.biomeBlend.aurora * (biome === 'aurora' ? Math.max(0.35, duskNightBoost) : duskNightBoost);
+    if (auroraFactor > 0.02) {
+      const auroraAlpha = (0.14 + nightWeight * 0.14) * auroraFactor * surfaceFade;
+      const ribbons = 3;
+      for (let r = 0; r < ribbons; r++) {
+        const baseY = h * (0.14 + r * 0.07);
+        const curtainH = h * (0.16 + r * 0.03);
+        const grad = ctx.createLinearGradient(0, baseY, 0, baseY + curtainH);
+        if (r === 0) {
+          grad.addColorStop(0, 'rgba(64, 245, 178, 0)');
+          grad.addColorStop(0.45, `rgba(64, 245, 178, ${auroraAlpha.toFixed(4)})`);
+          grad.addColorStop(1, 'rgba(64, 245, 178, 0)');
+        } else if (r === 1) {
+          grad.addColorStop(0, 'rgba(72, 212, 248, 0)');
+          grad.addColorStop(0.5, `rgba(72, 212, 248, ${(auroraAlpha * 0.85).toFixed(4)})`);
+          grad.addColorStop(1, 'rgba(72, 212, 248, 0)');
+        } else {
+          grad.addColorStop(0, 'rgba(164, 112, 255, 0)');
+          grad.addColorStop(0.5, `rgba(164, 112, 255, ${(auroraAlpha * 0.7).toFixed(4)})`);
+          grad.addColorStop(1, 'rgba(164, 112, 255, 0)');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, baseY + curtainH);
+        const steps = 16;
+        for (let i = 0; i <= steps; i++) {
+          const px = (i / steps) * w;
+          const wave =
+            Math.sin(i * 0.55 + state.timeSec * (0.35 + r * 0.12) + r * 1.9 - state.cameraX * 0.0012) * 18 +
+            Math.cos(i * 0.9 - state.timeSec * 0.22 + r) * 9;
+          ctx.lineTo(px, baseY + wave);
+        }
+        ctx.lineTo(w, baseY + curtainH);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Distant horizon silhouettes (visible near surface)
+    if (camY > -260 && camY < 180) {
+      const parallaxX = state.cameraX * 0.12;
+      const horizonY = h * 0.82;
+
+      if (this.biomeBlend.desert > 0.01) {
+        const dFade = this.biomeBlend.desert * surfaceFade;
+        // Distant flat-topped mesa silhouettes fading smoothly into the horizon
+        const mesaGrad = ctx.createLinearGradient(0, horizonY - 38, 0, horizonY + 18);
+        mesaGrad.addColorStop(0, `rgba(128, 72, 42, ${(0.11 * dFade).toFixed(4)})`);
+        mesaGrad.addColorStop(1, 'rgba(128, 72, 42, 0)');
+        ctx.fillStyle = mesaGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, horizonY + 18);
+        const mesaSpan = 220;
+        const offset = ((parallaxX % mesaSpan) + mesaSpan) % mesaSpan;
+        for (let x = -mesaSpan; x <= w + mesaSpan; x += mesaSpan) {
+          const mx = x - offset;
+          ctx.lineTo(mx, horizonY);
+          ctx.lineTo(mx + 26, horizonY - 34);
+          ctx.lineTo(mx + 96, horizonY - 34);
+          ctx.lineTo(mx + 124, horizonY - 8);
+          ctx.lineTo(mx + 162, horizonY - 22);
+          ctx.lineTo(mx + 196, horizonY - 22);
+          ctx.lineTo(mx + mesaSpan, horizonY);
+        }
+        ctx.lineTo(w, horizonY + 18);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle heat shimmer bands
+        ctx.fillStyle = `rgba(255, 214, 150, ${(0.032 * dFade).toFixed(4)})`;
+        for (let i = 0; i < 3; i++) {
+          const sy = horizonY - 12 + i * 16 + Math.sin(state.timeSec * 2.4 + i * 1.7) * 2.5;
+          ctx.fillRect(0, sy, w, 2);
+        }
+      }
+      if (this.biomeBlend.alpine > 0.01) {
+        const aFade = this.biomeBlend.alpine * surfaceFade;
+        // Jagged snow-capped mountain silhouettes fading smoothly into the horizon
+        const alpineGrad = ctx.createLinearGradient(0, horizonY - 60, 0, horizonY + 20);
+        alpineGrad.addColorStop(0, `rgba(88, 114, 146, ${(0.11 * aFade).toFixed(4)})`);
+        alpineGrad.addColorStop(1, 'rgba(88, 114, 146, 0)');
+        ctx.fillStyle = alpineGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, horizonY + 20);
+        const peakSpan = 180;
+        const offset = ((parallaxX % peakSpan) + peakSpan) % peakSpan;
+        for (let x = -peakSpan; x <= w + peakSpan; x += peakSpan) {
+          const mx = x - offset;
+          ctx.lineTo(mx, horizonY + 8);
+          ctx.lineTo(mx + 52, horizonY - 56);
+          ctx.lineTo(mx + 94, horizonY - 18);
+          ctx.lineTo(mx + 136, horizonY - 44);
+          ctx.lineTo(mx + peakSpan, horizonY + 8);
+        }
+        ctx.lineTo(w, horizonY + 20);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle pale snow-cap highlight ridge
+        ctx.strokeStyle = `rgba(232, 245, 255, ${(0.12 * aFade).toFixed(4)})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let x = -peakSpan; x <= w + peakSpan; x += peakSpan) {
+          const mx = x - offset;
+          ctx.moveTo(mx + 34, horizonY - 34);
+          ctx.lineTo(mx + 52, horizonY - 56);
+          ctx.lineTo(mx + 68, horizonY - 39);
+          ctx.moveTo(mx + 120, horizonY - 28);
+          ctx.lineTo(mx + 136, horizonY - 44);
+          ctx.lineTo(mx + 150, horizonY - 30);
+        }
+        ctx.stroke();
+      }
+      if (this.biomeBlend.barren > 0.01) {
+        const bFade = this.biomeBlend.barren * surfaceFade;
+        // Smoky ash haze
+        const ashGrad = ctx.createLinearGradient(0, h * 0.45, 0, h);
+        ashGrad.addColorStop(0, 'rgba(42, 30, 28, 0)');
+        ashGrad.addColorStop(1, `rgba(42, 28, 24, ${(0.16 * bFade).toFixed(4)})`);
+        ctx.fillStyle = ashGrad;
+        ctx.fillRect(0, h * 0.45, w, h * 0.55);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private updateAndDrawWindRibbons(
+    ctx: CanvasRenderingContext2D,
+    state: OverlayRenderState,
+    dt: number
+  ): void {
+    const isStorm = state.weather === 'storm';
+    const highAlt = state.cameraY < -180;
+    const strength = isStorm ? 1.85 : highAlt ? 1.35 : 0.85;
+    const spawnRate = isStorm ? 4.2 : highAlt ? 2.4 : 1.15;
+
+    this.windSpawnAccum += dt * spawnRate;
+    while (this.windSpawnAccum >= 1) {
+      this.windSpawnAccum -= 1;
+      for (let i = 0; i < MAX_WIND_RIBBONS; i++) {
+        const r = this.windRibbons[i];
+        if (!r.active) {
+          r.active = true;
+          r.x = -60 + this.nextRand() * (this.width * 0.35);
+          r.y = 30 + this.nextRand() * (this.height - 60);
+          r.vx = (190 + this.nextRand() * 170) * strength;
+          r.length = 58 + this.nextRand() * 76 * strength;
+          r.amp = 2.5 + this.nextRand() * 4.5;
+          r.freq = 0.055 + this.nextRand() * 0.045;
+          r.phase = this.nextRand() * Math.PI * 2;
+          r.life = 0;
+          r.maxLife = 1.2 + this.nextRand() * 1.1;
+          r.curlDir = this.nextRand() > 0.5 ? 1 : -1;
+          r.curlRadius = 6 + this.nextRand() * 7;
+          r.alpha = (isStorm ? 0.28 : 0.16) + this.nextRand() * 0.12;
+          break;
+        }
+      }
+    }
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = isStorm ? 1.35 : 1.05;
+
+    for (let i = 0; i < MAX_WIND_RIBBONS; i++) {
+      const r = this.windRibbons[i];
+      if (!r.active) continue;
+
+      r.life += dt;
+      if (r.life >= r.maxLife) {
+        r.active = false;
+        continue;
+      }
+
+      r.x += r.vx * dt;
+      r.y += Math.sin(state.timeSec * 2.2 + r.phase) * 8 * dt;
+
+      const t = r.life / r.maxLife;
+      const env = Math.sin(t * Math.PI); // Smooth 0 -> 1 -> 0 fade
+      const alpha = r.alpha * env;
+      if (alpha <= 0.005) continue;
+
+      ctx.strokeStyle = `rgba(236, 246, 255, ${alpha.toFixed(4)})`;
+      ctx.beginPath();
+
+      const segs = 10;
+      const tailX = r.x - r.length;
+      let prevX = tailX;
+      let prevY = r.y + Math.sin(r.phase) * r.amp;
+      ctx.moveTo(prevX, prevY);
+
+      for (let s = 1; s <= segs; s++) {
+        const u = s / segs;
+        const sx = tailX + u * r.length;
+        const sy = r.y + Math.sin(u * r.length * r.freq + r.phase + state.timeSec * 3.5) * r.amp * (1 - u * 0.3);
+        ctx.lineTo(sx, sy);
+        prevX = sx;
+        prevY = sy;
+      }
+
+      // Graceful spiral/curl at the leading tip
+      const curlCenterX = prevX;
+      const curlCenterY = prevY - r.curlDir * r.curlRadius;
+      const curlTurns = 1.35;
+      const curlSteps = 10;
+      const startAngle = r.curlDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      for (let c = 1; c <= curlSteps; c++) {
+        const ct = c / curlSteps;
+        const angle = startAngle - r.curlDir * ct * Math.PI * 2 * curlTurns;
+        const rad = r.curlRadius * (1 - ct * 0.72);
+        const cx = curlCenterX + Math.cos(angle) * rad;
+        const cy = curlCenterY + Math.sin(angle) * rad;
+        ctx.lineTo(cx, cy);
+      }
+
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private updateAndDrawBiomeMotes(
+    ctx: CanvasRenderingContext2D,
+    state: OverlayRenderState,
+    dt: number
+  ): void {
+    const camY = state.cameraY;
+    // Active near surface altitude (-400..+200) with smooth falloff
+    const altFactor =
+      camY >= -400 && camY <= 200
+        ? 1
+        : camY < -400
+          ? Math.max(0, 1 - (-400 - camY) / 140)
+          : Math.max(0, 1 - (camY - 200) / 140);
+
+    let camDx = 0;
+    let camDy = 0;
+    if (this.hasLastCam) {
+      camDx = (state.cameraX - this.lastCamX) * state.zoom * 0.45;
+      camDy = (state.cameraY - this.lastCamY) * state.zoom * 0.45;
+    }
+    this.lastCamX = state.cameraX;
+    this.lastCamY = state.cameraY;
+    this.hasLastCam = true;
+
+    const biome: BiomeId = state.biome ?? 'meadow';
+    const isStorm = state.weather === 'storm';
+
+    if (altFactor > 0.02) {
+      const targetRate = (biome === 'canyon_desert' ? 14 : 24) * altFactor * (isStorm ? 1.6 : 1);
+      this.moteSpawnAccum += dt * targetRate;
+      while (this.moteSpawnAccum >= 1) {
+        this.moteSpawnAccum -= 1;
+        // For leaf-bearing biomes, probe actual visible tree canopies (Mat.LEAVES = 27, Mat.CHERRY_LEAVES = 52)
+        let spawnSx = this.nextRand() * this.width;
+        let spawnSy = -12 - this.nextRand() * 24;
+        let foundLeafMat = 0;
+        const isLeafBiome =
+          biome === 'meadow' || biome === 'forest' || biome === 'cherry' || biome === 'aurora' || biome === 'alpine_glacier';
+
+        if (isLeafBiome && state.sampleMat) {
+          for (let probe = 0; probe < 8; probe++) {
+            const px = this.nextRand() * this.width;
+            const py = (0.04 + this.nextRand() * 0.82) * this.height;
+            const wx = Math.floor(state.cameraX + (px - this.width * 0.5) / state.zoom);
+            const wy = Math.floor(state.cameraY + (py - this.height * 0.5) / state.zoom);
+            const mat = state.sampleMat(wx, wy);
+            if (mat === 27 || mat === 52) {
+              spawnSx = px;
+              spawnSy = py;
+              foundLeafMat = mat;
+              break;
+            }
+          }
+          // Leaves only fall from actual trees in meadow/forest/cherry
+          if (foundLeafMat === 0 && (biome === 'meadow' || biome === 'forest' || biome === 'cherry')) {
+            continue;
+          }
+        }
+
+        for (let i = 0; i < MAX_BIOME_MOTES; i++) {
+          const m = this.biomeMotes[i];
+          if (!m.active) {
+            m.active = true;
+            m.x = spawnSx;
+            m.y = spawnSy;
+            m.phase = this.nextRand() * Math.PI * 2;
+            m.rot = this.nextRand() * Math.PI * 2;
+            m.rotSpeed = (this.nextRand() - 0.5) * 3.2;
+            m.colorIdx = (this.nextRand() * 4) | 0;
+
+            if (foundLeafMat === 52 || biome === 'cherry') {
+              m.kind = 6;
+              m.vx = (isStorm ? 78 : 16) + (this.nextRand() - 0.35) * 20;
+              m.vy = 20 + this.nextRand() * 20;
+              m.size = 2.4 + this.nextRand() * 1.6;
+              m.freq = 2.2 + this.nextRand() * 1.4;
+              m.amp = 16 + this.nextRand() * 16;
+              m.alpha = 0.72 + this.nextRand() * 0.25;
+            } else if (biome === 'meadow') {
+              m.kind = 0;
+              m.vx = (isStorm ? 85 : 18) + (this.nextRand() - 0.3) * 24;
+              m.vy = 26 + this.nextRand() * 26;
+              m.size = 2.4 + this.nextRand() * 1.8;
+              m.freq = 2.1 + this.nextRand() * 1.4;
+              m.amp = 14 + this.nextRand() * 16;
+              m.alpha = 0.65 + this.nextRand() * 0.25;
+            } else if (biome === 'forest') {
+              m.kind = this.nextRand() > 0.45 ? 1 : 0;
+              m.vx = (isStorm ? 75 : 12) + (this.nextRand() - 0.4) * 18;
+              m.vy = 22 + this.nextRand() * 24;
+              m.size = 2.2 + this.nextRand() * 1.6;
+              m.freq = 1.8 + this.nextRand() * 1.3;
+              m.amp = 10 + this.nextRand() * 12;
+              m.alpha = 0.6 + this.nextRand() * 0.25;
+            } else if (biome === 'canyon_desert') {
+              m.kind = 2;
+              m.x = -12;
+              m.y = this.nextRand() * this.height;
+              m.vx = (isStorm ? 140 : 58) + this.nextRand() * 46;
+              m.vy = 6 + (this.nextRand() - 0.5) * 14;
+              m.size = 1.4 + this.nextRand() * 1.3;
+              m.freq = 1.2 + this.nextRand();
+              m.amp = 5 + this.nextRand() * 7;
+              m.alpha = 0.35 + this.nextRand() * 0.25;
+            } else if (biome === 'alpine_glacier') {
+              m.kind = 3;
+              m.vx = (isStorm ? 90 : 14) + (this.nextRand() - 0.4) * 20;
+              m.vy = 32 + this.nextRand() * 34;
+              m.size = 1.6 + this.nextRand() * 1.6;
+              m.freq = 2.4 + this.nextRand() * 1.5;
+              m.amp = 10 + this.nextRand() * 12;
+              m.alpha = 0.55 + this.nextRand() * 0.35;
+            } else if (
+              biome === 'aurora' ||
+              biome === 'exosphere' ||
+              biome === 'troposphere' ||
+              biome === 'outer_space'
+            ) {
+              m.kind = 4;
+              m.y = this.nextRand() * this.height;
+              m.vx = (this.nextRand() - 0.5) * 24;
+              m.vy = -8 - this.nextRand() * 16;
+              m.size = 1.5 + this.nextRand() * 1.5;
+              m.freq = 1.5 + this.nextRand();
+              m.amp = 8 + this.nextRand() * 10;
+              m.alpha = 0.48 + this.nextRand() * 0.34;
+            } else {
+              m.kind = 5;
+              m.vx = (this.nextRand() - 0.45) * 26;
+              m.vy = 18 + this.nextRand() * 20;
+              m.size = 1.5 + this.nextRand() * 1.5;
+              m.freq = 1.6 + this.nextRand();
+              m.amp = 8 + this.nextRand() * 10;
+              m.alpha = 0.45 + this.nextRand() * 0.3;
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    ctx.save();
+    for (let i = 0; i < MAX_BIOME_MOTES; i++) {
+      const m = this.biomeMotes[i];
+      if (!m.active) continue;
+
+      m.x += m.vx * dt - camDx + Math.cos(state.timeSec * m.freq + m.phase) * m.amp * dt;
+      m.y += m.vy * dt - camDy;
+      m.rot += m.rotSpeed * dt;
+
+      if (m.x < -32 || m.x > this.width + 32 || m.y < -40 || m.y > this.height + 32) {
+        m.active = false;
+        continue;
+      }
+
+      const palette =
+        m.kind === 0
+          ? MEADOW_MOTE_COLORS
+          : m.kind === 1
+            ? FOREST_MOTE_COLORS
+            : m.kind === 2
+              ? DESERT_MOTE_COLORS
+              : m.kind === 3
+                ? ALPINE_MOTE_COLORS
+                : m.kind === 4
+                  ? AURORA_MOTE_COLORS
+                  : m.kind === 6
+                    ? CHERRY_MOTE_COLORS
+                    : BARREN_MOTE_COLORS;
+
+      ctx.globalAlpha = m.alpha * Math.max(0.15, altFactor);
+      ctx.fillStyle = palette[m.colorIdx & 3];
+
+      if (m.kind === 0 || m.kind === 1 || m.kind === 6) {
+        // Fluttering leaf / pine needle / cherry petal
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        ctx.rotate(m.rot + Math.sin(state.timeSec * m.freq + m.phase) * 0.55);
+        const w = m.kind === 1 ? m.size * 1.6 : m.size * 1.3;
+        const h = m.kind === 1 ? m.size * 0.45 : m.size * 0.78;
+        ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+        ctx.restore();
+      } else {
+        ctx.fillRect(Math.round(m.x), Math.round(m.y), m.size, m.size);
+      }
+    }
     ctx.restore();
   }
 

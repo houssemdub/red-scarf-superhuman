@@ -57,9 +57,13 @@ export const enum Mat {
   BRINE = 46,
   SALT = 47,
   LUMEN_CRYSTAL = 48,
+  TORCH = 49,
+  WALL_STONE = 50,
+  WALL_WOOD = 51,
+  CHERRY_LEAVES = 52,
 }
 
-export const MAT_COUNT = 49;
+export const MAT_COUNT = 53;
 
 export const enum StateKind {
   EMPTY = 0,
@@ -176,6 +180,10 @@ const DEFS: MaterialDef[] = [
   { id: Mat.BRINE, name: 'Conductive Brine', category: 'fluid', state: StateKind.LIQUID, color: '#3f8fa8', silhouette: 0.15, emissive: 0.0, density: 1130, hardness: 0, conductivity: 0.62, electric: 0.8, tempHigh: 104, stateHigh: Mat.SALT, tempLow: -18, stateLow: Mat.ICE, breakInto: Mat.WATER, maxSpan: 0, flammable: 0, defaultTemp: 18, viscosity: 2 },
   { id: Mat.SALT, name: 'Salt Residue', category: 'mineral', state: StateKind.POWDER, color: '#e8eef2', silhouette: 0.12, emissive: 0, density: 2160, hardness: 0.15, conductivity: 0.18, electric: 0, tempHigh: 801, stateHigh: Mat.MOLTEN_GLASS, tempLow: -9999, stateLow: Mat.SALT, breakInto: Mat.SAND, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
   { id: Mat.LUMEN_CRYSTAL, name: 'Lumen Crystal', category: 'mineral', state: StateKind.SOLID, color: '#66ffd8', silhouette: 0.0, emissive: 0.78, density: 2380, hardness: 0.3, conductivity: 0.3, electric: 0.1, tempHigh: 1240, stateHigh: Mat.MOLTEN_GLASS, tempLow: -9999, stateLow: Mat.LUMEN_CRYSTAL, breakInto: Mat.QUARTZ, maxSpan: 0, flammable: 0, defaultTemp: 18, viscosity: 1 },
+  { id: Mat.TORCH, name: 'Torchlight', category: 'special', state: StateKind.SOLID, color: '#ffaa33', silhouette: 0.0, emissive: 0.95, density: 500, hardness: 0.15, conductivity: 0.05, electric: 0, tempHigh: 2000, stateHigh: Mat.FIRE, tempLow: -9999, stateLow: Mat.TORCH, breakInto: Mat.AIR, maxSpan: 0, flammable: 0, defaultTemp: 24, viscosity: 1 },
+  { id: Mat.WALL_STONE, name: 'Stone Backwall', category: 'earth', state: StateKind.SOLID, color: '#332e3b', silhouette: 0.25, emissive: 0, density: 2400, hardness: 0.45, conductivity: 0.15, electric: 0, tempHigh: 1450, stateHigh: Mat.MAGMA, tempLow: -9999, stateLow: Mat.WALL_STONE, breakInto: Mat.GRAVEL, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
+  { id: Mat.WALL_WOOD, name: 'Timber Backwall', category: 'flora', state: StateKind.SOLID, color: '#452c1e', silhouette: 0.22, emissive: 0, density: 600, hardness: 0.3, conductivity: 0.05, electric: 0, tempHigh: 900, stateHigh: Mat.ASH, tempLow: -9999, stateLow: Mat.WALL_WOOD, breakInto: Mat.ASH, maxSpan: 0, flammable: 0, defaultTemp: 20, viscosity: 1 },
+  { id: Mat.CHERRY_LEAVES, name: 'Cherry Blossoms', category: 'flora', state: StateKind.SOLID, color: '#f5a3c7', silhouette: 0.38, emissive: 0.06, density: 280, hardness: 0.05, conductivity: 0.1, electric: 0, tempHigh: 220, stateHigh: Mat.FIRE, tempLow: -9999, stateLow: Mat.CHERRY_LEAVES, breakInto: Mat.AIR, maxSpan: 0, flammable: 0.65, defaultTemp: 20, viscosity: 1 },
 ];
 
 export const MATERIAL_DEFS: readonly MaterialDef[] = DEFS;

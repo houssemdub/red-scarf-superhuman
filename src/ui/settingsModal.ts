@@ -12,7 +12,7 @@ export interface SettingsModalCallbacks {
   onResetWorld?: () => void;
 }
 
-type SettingsTab = 'controls' | 'graphics' | 'simulation' | 'audio';
+type SettingsTab = 'controls' | 'graphics' | 'simulation' | 'worldgen' | 'audio';
 
 const ACTION_LABELS: readonly { action: ActionName; label: string }[] = [
   { action: 'up', label: 'Move / Fly Up' },
@@ -56,6 +56,7 @@ function cloneSettings(s: GameSettings): GameSettings {
     },
     graphics: { ...s.graphics },
     simulation: { ...s.simulation },
+    worldGen: { ...s.worldGen },
     audio: { ...s.audio },
   };
 }
@@ -122,6 +123,7 @@ export class SettingsModal {
       { id: 'controls', label: 'Controls' },
       { id: 'graphics', label: 'Graphics' },
       { id: 'simulation', label: 'Simulation' },
+      { id: 'worldgen', label: 'World Gen' },
       { id: 'audio', label: 'Audio' },
     ];
     for (const t of tabs) {
@@ -141,13 +143,15 @@ export class SettingsModal {
     const controlsPanel = this.buildControlsTab();
     const graphicsPanel = this.buildGraphicsTab();
     const simPanel = this.buildSimulationTab();
+    const worldGenPanel = this.buildWorldGenTab();
     const audioPanel = this.buildAudioTab();
 
     this.tabPanels.set('controls', controlsPanel);
     this.tabPanels.set('graphics', graphicsPanel);
     this.tabPanels.set('simulation', simPanel);
+    this.tabPanels.set('worldgen', worldGenPanel);
     this.tabPanels.set('audio', audioPanel);
-    body.append(controlsPanel, graphicsPanel, simPanel, audioPanel);
+    body.append(controlsPanel, graphicsPanel, simPanel, worldGenPanel, audioPanel);
 
     // Footer
     const footer = document.createElement('div');
@@ -471,6 +475,137 @@ export class SettingsModal {
         () => this.settings.simulation.sandboxUnlockForms,
         (checked) => {
           this.settings.simulation.sandboxUnlockForms = checked;
+          this.emitChange();
+        }
+      ),
+      this.createResetWorldControl()
+    );
+
+    return panel;
+  }
+
+  private buildWorldGenTab(): HTMLDivElement {
+    const panel = document.createElement('div');
+    panel.className = 'rs-tab-panel';
+
+    // World Seed input + Randomize
+    const seedWrap = document.createElement('div');
+    seedWrap.className = 'rs-setting-block';
+    const seedRow = document.createElement('div');
+    seedRow.className = 'rs-setting-row-head';
+    const seedLabel = document.createElement('span');
+    seedLabel.className = 'rs-setting-label';
+    seedLabel.textContent = 'World Seed';
+    seedRow.append(seedLabel);
+
+    const seedControls = document.createElement('div');
+    seedControls.style.display = 'flex';
+    seedControls.style.gap = '8px';
+    seedControls.style.marginTop = '6px';
+
+    const seedInput = document.createElement('input');
+    seedInput.type = 'number';
+    seedInput.className = 'rs-input';
+    seedInput.style.flex = '1';
+    seedInput.value = String(this.settings.worldGen.seed);
+    seedInput.addEventListener('change', () => {
+      const parsed = parseInt(seedInput.value, 10);
+      if (Number.isFinite(parsed)) {
+        this.settings.worldGen.seed = parsed | 0;
+        this.emitChange();
+      } else {
+        seedInput.value = String(this.settings.worldGen.seed);
+      }
+    });
+
+    const randBtn = document.createElement('button');
+    randBtn.type = 'button';
+    randBtn.className = 'rs-chip-btn';
+    randBtn.textContent = 'Randomize';
+    randBtn.addEventListener('click', () => {
+      this.settings.worldGen.seed = Math.floor(Math.random() * 0x7fffffff);
+      seedInput.value = String(this.settings.worldGen.seed);
+      this.emitChange();
+    });
+
+    this.syncFns.push(() => {
+      seedInput.value = String(this.settings.worldGen.seed);
+    });
+
+    seedControls.append(seedInput, randBtn);
+    seedWrap.append(seedRow, seedControls);
+
+    panel.append(
+      seedWrap,
+      this.createSliderControl(
+        'Terrain Relief',
+        0.5,
+        2.0,
+        0.1,
+        () => this.settings.worldGen.terrainScale,
+        (v) => `${v.toFixed(1)}×`,
+        (v) => {
+          this.settings.worldGen.terrainScale = v;
+          this.emitChange();
+        }
+      ),
+      this.createSliderControl(
+        'Cave Density',
+        0.0,
+        2.0,
+        0.1,
+        () => this.settings.worldGen.caveDensity,
+        (v) => `${v.toFixed(1)}×`,
+        (v) => {
+          this.settings.worldGen.caveDensity = v;
+          this.emitChange();
+        }
+      ),
+      this.createSliderControl(
+        'Foliage & Trees',
+        0.0,
+        2.0,
+        0.1,
+        () => this.settings.worldGen.foliageDensity,
+        (v) => `${v.toFixed(1)}×`,
+        (v) => {
+          this.settings.worldGen.foliageDensity = v;
+          this.emitChange();
+        }
+      ),
+      this.createSliderControl(
+        'Cloud Density',
+        0.0,
+        2.0,
+        0.1,
+        () => this.settings.worldGen.cloudDensity,
+        (v) => `${v.toFixed(1)}×`,
+        (v) => {
+          this.settings.worldGen.cloudDensity = v;
+          this.emitChange();
+        }
+      ),
+      this.createSliderControl(
+        'Asteroid & Space Density',
+        0.0,
+        2.0,
+        0.1,
+        () => this.settings.worldGen.asteroidDensity,
+        (v) => `${v.toFixed(1)}×`,
+        (v) => {
+          this.settings.worldGen.asteroidDensity = v;
+          this.emitChange();
+        }
+      ),
+      this.createSliderControl(
+        'Ore & Oil Richness',
+        0.0,
+        2.0,
+        0.1,
+        () => this.settings.worldGen.oreRichness,
+        (v) => `${v.toFixed(1)}×`,
+        (v) => {
+          this.settings.worldGen.oreRichness = v;
           this.emitChange();
         }
       ),

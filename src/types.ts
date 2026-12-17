@@ -145,7 +145,18 @@ export type SandboxToolType =
   | 'cool'
   | 'wind'
   | 'gravity_flip'
-  | 'inspect';
+  | 'inspect'
+  | 'structure';
+
+export interface WorldGenConfig {
+  seed: number;
+  terrainScale: number;    // 0.5..2.0
+  caveDensity: number;     // 0.0..2.0
+  foliageDensity: number;  // 0.0..2.0
+  cloudDensity: number;    // 0.0..2.0
+  asteroidDensity: number; // 0.0..2.0
+  oreRichness: number;     // 0.0..2.0
+}
 
 export interface GameSettings {
   controls: {
@@ -172,6 +183,7 @@ export interface GameSettings {
     worldBorder: number; // half-width in cells, 0 = infinite
     sandboxUnlockForms: boolean;
   };
+  worldGen: WorldGenConfig;
   audio: {
     master: number; // 0..1
     ambient: number; // 0..1
@@ -282,6 +294,15 @@ export function createDefaultSettings(): GameSettings {
       worldBorder: 6000,
       sandboxUnlockForms: true,
     },
+    worldGen: {
+      seed: 1337,
+      terrainScale: 1.0,
+      caveDensity: 1.0,
+      foliageDensity: 1.0,
+      cloudDensity: 1.0,
+      asteroidDensity: 1.0,
+      oreRichness: 1.0,
+    },
     audio: {
       master: 0.7,
       ambient: 0.55,
@@ -300,6 +321,8 @@ export type WorkerCommand =
   | { type: 'reset_world'; seed: number; centerX: number; centerY: number }
   | { type: 'preload'; centerX: number; centerY: number }
   | { type: 'set_border'; halfWidthChunks: number }
+  | { type: 'set_world_gen'; config: WorldGenConfig }
+  | { type: 'spawn_structure'; x: number; y: number; kind: number }
   | { type: 'brush'; x: number; y: number; radius: number; mat: Mat; shape: 'circle' | 'square'; density: number }
   | { type: 'line'; x0: number; y0: number; x1: number; y1: number; radius: number; mat: Mat }
   | { type: 'rect'; x0: number; y0: number; x1: number; y1: number; mat: Mat; filled: boolean }
@@ -405,6 +428,9 @@ export type BiomeId =
   | 'forest'
   | 'canyon_desert'
   | 'alpine_glacier'
+  | 'aurora'
+  | 'barren'
+  | 'cherry'
   | 'ocean'
   | 'caverns'
   | 'moss_grotto'
@@ -421,6 +447,9 @@ export const BIOME_LABELS: Record<BiomeId, string> = {
   forest: 'Ancient Forest',
   canyon_desert: 'Terraced Canyon',
   alpine_glacier: 'Alpine Peaks',
+  aurora: 'Aurora Borealis',
+  barren: 'Barren Wastes',
+  cherry: 'Cherry Blossom Grove',
   ocean: 'Deep Ocean',
   caverns: 'Subterranean Caverns',
   moss_grotto: 'Glowing Moss Grotto',

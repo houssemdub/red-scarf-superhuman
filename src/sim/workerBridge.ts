@@ -194,6 +194,10 @@ export class SimWorkerBridge implements WorldGridView {
     this.send({ type: 'set_settings', chunkRadius, structuralCollapse });
   }
 
+  setWorldGen(config: import('../types.ts').WorldGenConfig): void {
+    this.send({ type: 'set_world_gen', config });
+  }
+
   resetWorld(seed: number, centerX: number, centerY: number): void {
     this.stepInFlight = false;
     this.preloading = true;
@@ -232,7 +236,13 @@ export class SimWorkerBridge implements WorldGridView {
     // Foliage, clouds, smoke, gases, falling particles, snow, ash, and space dust never block hero flight/movement
     switch (mat) {
       case Mat.AIR:
+      case Mat.HARDWOOD:
+      case Mat.SOFTWOOD:
       case Mat.LEAVES:
+      case Mat.CHERRY_LEAVES:
+      case Mat.TORCH:
+      case Mat.WALL_STONE:
+      case Mat.WALL_WOOD:
       case Mat.VINE:
       case Mat.WILDFLOWER:
       case Mat.KELP:

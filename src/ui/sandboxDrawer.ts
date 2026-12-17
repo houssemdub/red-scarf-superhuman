@@ -1,5 +1,6 @@
 import { Mat, MATERIAL_DEFS, type MaterialCategory } from '../sim/materials.ts';
 import type { SandboxToolType, WeatherType } from '../types.ts';
+import { STRUCTURE_NAMES } from '../world/worldGen.ts';
 
 export type TeleportDestination = 'void' | 'space' | 'sky' | 'surface' | 'caves' | 'lava' | 'core';
 
@@ -12,6 +13,7 @@ export interface SandboxState {
   timeOfDay: number; // 0..1
   weather: WeatherType;
   seed: number;
+  structureKind: number;
 }
 
 export interface SandboxDrawerCallbacks {
@@ -32,6 +34,7 @@ const TOOL_ITEMS: readonly { id: SandboxToolType; label: string; badge: string }
   { id: 'wind', label: 'Wind Brush', badge: '≈' },
   { id: 'gravity_flip', label: 'Gravity Flip', badge: '⇅' },
   { id: 'inspect', label: 'Cell Inspector', badge: '⌖' },
+  { id: 'structure', label: 'Structure', badge: '⌂' },
 ];
 
 const CATEGORY_GROUPS: readonly { key: MaterialCategory; label: string }[] = [
@@ -75,6 +78,7 @@ export class SandboxDrawer {
   private state: SandboxState;
 
   private readonly toolButtons = new Map<SandboxToolType, HTMLButtonElement>();
+  private readonly structureButtons = new Map<number, HTMLButtonElement>();
   private readonly matButtons = new Map<Mat, HTMLButtonElement>();
   private readonly weatherButtons = new Map<WeatherType, HTMLButtonElement>();
   private readonly shapeCircleBtn: HTMLButtonElement;
@@ -134,6 +138,21 @@ export class SandboxDrawer {
       toolGrid.append(btn);
     }
     toolSection.append(toolGrid);
+
+    // --- 1b. STRUCTURES ---
+    const structSection = this.makeSection('Structures (Click World to Stamp)');
+    const structGrid = document.createElement('div');
+    structGrid.className = 'rs-tool-grid';
+    STRUCTURE_NAMES.forEach((name, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rs-chip-btn rs-tool-btn';
+      btn.textContent = name;
+      btn.addEventListener('click', () => this.patchState({ tool: 'structure', structureKind: idx }));
+      this.structureButtons.set(idx, btn);
+      structGrid.append(btn);
+    });
+    structSection.append(structGrid);
 
     // --- 2. BRUSH PROPERTIES ---
     const brushSection = this.makeSection('Brush');
@@ -203,7 +222,8 @@ export class SandboxDrawer {
             this.state.tool === 'heat' ||
             this.state.tool === 'cool' ||
             this.state.tool === 'wind' ||
-            this.state.tool === 'gravity_flip'
+            this.state.tool === 'gravity_flip' ||
+            this.state.tool === 'structure'
               ? 'brush'
               : this.state.tool;
           this.patchState({ material: m.id, tool });
@@ -307,7 +327,7 @@ export class SandboxDrawer {
     seedRow.append(this.seedInput, applySeedBtn, newSeedBtn);
     worldSection.append(seedLbl, seedRow);
 
-    scrollBody.append(toolSection, brushSection, matSection, worldSection);
+    scrollBody.append(toolSection, structSection, brushSection, matSection, worldSection);
     this.drawer.append(header, scrollBody);
     this.root.append(this.drawer);
 
@@ -372,6 +392,9 @@ export class SandboxDrawer {
   private syncUI(): void {
     for (const [id, btn] of this.toolButtons) {
       btn.classList.toggle('is-active', id === this.state.tool);
+    }
+    for (const [idx, btn] of this.structureButtons) {
+      btn.classList.toggle('is-active', this.state.tool === 'structure' && idx === this.state.structureKind);
     }
     for (const [id, btn] of this.matButtons) {
       btn.classList.toggle('is-active', id === this.state.material);

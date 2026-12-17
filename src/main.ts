@@ -81,6 +81,7 @@ function loadSettings(): GameSettings {
             ? parsed.simulation.chunkRadius
             : defaults.simulation.chunkRadius,
       },
+      worldGen: { ...defaults.worldGen, ...(parsed.worldGen ?? {}) },
       audio: { ...defaults.audio, ...(parsed.audio ?? {}) },
     };
   } catch {
@@ -477,6 +478,7 @@ function bootstrap(): void {
     timeOfDay: 0.34,
     weather: 'clear',
     seed: worldSeed,
+    structureKind: 8,
   };
 
   // Flattened spawn campsite Y (hero spawns meditating calmly above campfire with tent nearby)
@@ -768,6 +770,7 @@ function bootstrap(): void {
       if (nextSettings.simulation.worldBorder !== prevBorder) {
         sim.setBorder(nextSettings.simulation.worldBorder);
       }
+      sim.setWorldGen(nextSettings.worldGen);
       if (
         settings.simulation.chunkRadius !== prevChunkRadius ||
         settings.simulation.structuralCollapse !== prevCollapse
@@ -911,6 +914,18 @@ function bootstrap(): void {
     const tool = sandboxState.tool;
 
     if (tool === 'inspect') return;
+
+    if (tool === 'structure') {
+      if (input.mouseLeftPressed) {
+        commands.push({
+          type: 'spawn_structure',
+          x: wx,
+          y: wy,
+          kind: sandboxState.structureKind,
+        });
+      }
+      return;
+    }
 
     if (tool === 'line' || tool === 'rect_fill' || tool === 'rect_hollow') {
       if (input.mouseLeftPressed) {
@@ -1435,6 +1450,8 @@ function bootstrap(): void {
         }
       : null;
 
+    const biome = getBiomeAt(worldSeed, Math.floor(player.state.x), Math.floor(player.state.y));
+
     // Layer 2: Crisp pixel-art protagonist, 16-node pixel red scarf, optional blue-scarf clone, VFX, pixel wildlife
     rendererOverlay.render({
       cameraX: renderCamX,
@@ -1443,6 +1460,8 @@ function bootstrap(): void {
       timeSec: elapsedSec,
       timeOfDay: sandboxState.timeOfDay,
       weather: sandboxState.weather,
+      biome,
+      sampleMat: (wx, wy) => sim.getMat(wx, wy),
       player: {
         x: player.state.x,
         y: player.state.y,
@@ -1480,7 +1499,6 @@ function bootstrap(): void {
     cloneMenu.update(cloneSnap);
 
     // Update unslopped HUD
-    const biome = getBiomeAt(worldSeed, Math.floor(player.state.x), Math.floor(player.state.y));
     hud.update({
       powerOutput: player.state.powerOutput,
       stage: player.state.evolutionStage,

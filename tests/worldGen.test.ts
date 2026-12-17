@@ -410,6 +410,45 @@ describe('World Generator (worldGen)', () => {
     expect(tarnColumns).toBeGreaterThan(0);
     expect(dryColumns).toBeGreaterThan(tarnColumns);
   });
+
+  it('generates aurora and barren surface biomes while keeping spawn glade meadow/forest and respecting foliageDensity', () => {
+    for (let wx = -100; wx <= 130; wx += 10) {
+      const b = getBiomeAt(SEED, wx, 0);
+      expect(b === 'meadow' || b === 'forest').toBe(true);
+    }
+
+    let auroraWx: number | null = null;
+    let barrenWx: number | null = null;
+    for (const s of [SEED, 42, 1337, 987654]) {
+      for (let wx = -12000; wx <= 12000; wx += 128) {
+        const sy = getSurfaceY(s, wx);
+        const b = getBiomeAt(s, wx, sy);
+        if (b === 'aurora' && auroraWx === null) auroraWx = wx;
+        if (b === 'barren' && barrenWx === null) barrenWx = wx;
+        if (auroraWx !== null && barrenWx !== null) break;
+      }
+      if (auroraWx !== null && barrenWx !== null) break;
+    }
+
+    expect(auroraWx).not.toBeNull();
+    expect(barrenWx).not.toBeNull();
+
+    if (auroraWx !== null) {
+      const cx = Math.floor(auroraWx / CHUNK_SIZE);
+      const cy = Math.floor(getSurfaceY(SEED, auroraWx) / CHUNK_SIZE);
+      expect(getChunkPreviewColor(SEED, cx, cy)).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+    if (barrenWx !== null) {
+      const cx = Math.floor(barrenWx / CHUNK_SIZE);
+      const cy = Math.floor(getSurfaceY(SEED, barrenWx) / CHUNK_SIZE);
+      expect(getChunkPreviewColor(SEED, cx, cy)).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+
+    // foliageDensity: 0 suppresses random trees in non-spawn chunks
+    const noFoliageCounts = countMatsInChunk(generateChunk(SEED, 4, 0, { foliageDensity: 0 }));
+    expect(noFoliageCounts.get(Mat.LEAVES) ?? 0).toBe(0);
+    expect(noFoliageCounts.get(Mat.WILDFLOWER) ?? 0).toBe(0);
+  });
 });
 
 describe('Peaceful Ecosystem Manager (ecosystem)', () => {

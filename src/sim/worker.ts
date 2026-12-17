@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
 
-import { CHUNK_SHIFT } from './cell.ts';
+import { CHUNK_SHIFT, hashVariant, packCell } from './cell.ts';
 import { ChunkManager, getSpiralChunkOrder, type SnapshotRect } from './chunkManager.ts';
 import { PhysicsEngine } from './physicsStep.ts';
+import { stampStructureAt } from '../world/worldGen.ts';
 import type {
   SimEvent,
   WorkerCommand,
@@ -268,6 +269,11 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
       break;
     }
 
+    case 'set_world_gen': {
+      chunks.setWorldGenConfig(cmd.config);
+      break;
+    }
+
     case 'return_buffer': {
       if (cmd.buffer && cmd.buffer.byteLength > 0 && recycledBuffers.length < 3) {
         recycledBuffers.push(cmd.buffer);
@@ -334,6 +340,13 @@ ctx.onmessage = (ev: MessageEvent<WorkerCommand>) => {
     case 'flood':
       physics.applyFlood(cmd.x, cmd.y, cmd.mat, cmd.maxCells);
       break;
+
+    case 'spawn_structure': {
+      stampStructureAt(cmd.kind, cmd.x, cmd.y, chunks.getSeed(), (wx, wy, mat, temp = 20) => {
+        chunks.setCell(wx, wy, packCell(mat, temp, hashVariant(wx, wy)));
+      });
+      break;
+    }
 
     case 'thermal_brush':
       physics.applyThermalBrush(cmd.x, cmd.y, cmd.radius, cmd.deltaTemp);

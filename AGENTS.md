@@ -15,7 +15,7 @@ Instructions for coding agents and human contributors working in `Red-Scarf`.
    - Keep `src/sim/chunkManager.ts` session-only (`sessionCache` RLE map). Do not re-add cross-session persistence unless explicitly requested; worlds must reset on tab close or Settings `Reset World`.
    - Keep snapshot packing rectangle-local. Do not repack the full window per tick; full refreshes are only for origin moves, sun-angle bucket changes, and forced refreshes.
 4. **Collision & Movement Rules:**
-   - `SimWorkerBridge.isSolid(wx, wy)` must keep foliage (`LEAVES`, `VINE`, `WILDFLOWER`, `KELP`), gases (`CLOUD`, `SMOKE`, `STEAM`, `NATURAL_GAS`), energy (`FIRE`, `SPARK`), `SEED`, `SNOW`, `ASH`, `SPACE_DUST`, and airborne (`flow === 3`) powders non-blocking so weather, particles, and trees never trap or block the flying protagonist.
+   - `SimWorkerBridge.isSolid(wx, wy)` must keep foliage (`LEAVES`, `CHERRY_LEAVES`, `VINE`, `WILDFLOWER`, `KELP`), tree trunks (`HARDWOOD`, `SOFTWOOD`), interior back-walls (`WALL_STONE`, `WALL_WOOD`), `TORCH`, gases (`CLOUD`, `SMOKE`, `STEAM`, `NATURAL_GAS`), energy (`FIRE`, `SPARK`), `SEED`, `SNOW`, `ASH`, `SPACE_DUST`, and airborne (`flow === 3`) powders non-blocking so weather, particles, interior structures, and trees never trap or block the flying protagonist.
    - Always scale `WebGLRenderer.render` `zoom` by `viewDpr` (`zoom * viewDpr`) to match `OverlayRenderer` physical-pixel scaling 1:1.
    - Keep the hero and clone clamped between `Y_WORLD_TOP + 10` and `Y_LAVA_FLOOR - 12`. Do not let flight, teleports, or knockback escape the vertical world.
    - `applyWake` is a radial bow-shock with backward bias. Do not restore the old forward-only push; it shoves clouds ahead of the hero instead of carving a tunnel.
@@ -35,7 +35,7 @@ Instructions for coding agents and human contributors working in `Red-Scarf`.
 ## Verification Checklist Before Every Commit
 
 ```bash
-npm test        # All Vitest suites (102 passing, 4 skipped) must pass
+npm test        # All Vitest suites (103 passing, 4 skipped) must pass
 npm run build   # tsc --noEmit && vite build must succeed with 0 errors
 ```
 

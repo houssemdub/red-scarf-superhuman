@@ -19,6 +19,7 @@ import {
 } from './materials.ts';
 import { decodeChunk, encodeChunk } from './rle.ts';
 import { Y_CAVES_START, Y_EXOSPHERE, Y_SEA_LEVEL } from '../types.ts';
+import type { WorldGenConfig } from '../types.ts';
 import { generateChunk } from '../world/worldGen.ts';
 
 export interface Chunk {
@@ -40,7 +41,12 @@ export interface Chunk {
   dynamicCount: number;
 }
 
-export type ChunkGeneratorFn = (seed: number, cx: number, cy: number) => Uint32Array;
+export type ChunkGeneratorFn = (
+  seed: number,
+  cx: number,
+  cy: number,
+  config?: Partial<WorldGenConfig>
+) => Uint32Array;
 
 /** Rectangle in window-local cell coordinates used for dirty-rectangle snapshot uploads. */
 export interface SnapshotRect {
@@ -215,6 +221,7 @@ export class ChunkManager {
   private readonly sessionCache = new Map<string, Uint8Array>();
   private readonly sessionColors = new Map<string, string>();
   private readonly generator: ChunkGeneratorFn;
+  private worldGenConfig: Partial<WorldGenConfig> = {};
 
   // Reusable lighting scratch buffers (zero per-frame allocations)
   private colLight = new Uint16Array(5 * CHUNK_SIZE);
@@ -276,6 +283,13 @@ export class ChunkManager {
     }
   }
 
+  setWorldGenConfig(config: Partial<WorldGenConfig>): void {
+    this.worldGenConfig = { ...config };
+    if (typeof config.seed === 'number' && Number.isFinite(config.seed)) {
+      this.seed = config.seed | 0;
+    }
+  }
+
   private generateOrBorder(cx: number, cy: number): Uint32Array {
     const n = this.borderChunks;
     if (n > 0 && (cx < -n || cx >= n)) {
@@ -284,7 +298,7 @@ export class ChunkManager {
       }
       return this.bedrockChunk.slice();
     }
-    return this.generator(this.seed, cx, cy);
+    return this.generator(this.seed, cx, cy, this.worldGenConfig);
   }
 
   getSeed(): number {
